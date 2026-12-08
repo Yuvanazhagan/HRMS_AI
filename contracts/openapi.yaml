@@ -1,0 +1,128 @@
+openapi: 3.0.3
+info:
+  title: TechStar Preboarding API
+  version: 0.1.0
+  description: Minimal backend contract for the first vertical slice.
+servers:
+  - url: http://localhost:7071/api
+    description: Local Azure Functions
+  - url: https://{functionApp}.azurewebsites.net/api
+    description: Azure Functions
+    variables:
+      functionApp:
+        default: func-preboarding-dev
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Health check
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+  /candidates:
+    post:
+      operationId: createCandidate
+      summary: Create a candidate
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CandidateCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Candidate'
+        '400':
+          description: Invalid request
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient role
+  /candidates/{candidateId}:
+    get:
+      operationId: getCandidate
+      summary: Get a candidate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: candidateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Candidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Candidate'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: Not found
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CandidateCreate:
+      type: object
+      required:
+        - clientId
+        - clientType
+        - fullName
+        - email
+      properties:
+        clientId:
+          type: string
+          format: uuid
+        clientType:
+          type: string
+          enum: [customer, internal, trainee, intern]
+        fullName:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+    Candidate:
+      allOf:
+        - $ref: '#/components/schemas/CandidateCreate'
+        - type: object
+          required:
+            - id
+            - status
+            - createdAt
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              type: string
+              enum: [CREATED, SUBMITTED, VALIDATED, CLARIFICATION, SUPERSEDED]
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
