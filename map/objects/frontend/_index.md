@@ -2,4 +2,4 @@
 # Frontend
 
 - [Candidate screens (login, dashboard, personal info)](ui-candidate-screens.md) - Candidate login, dashboard and Personal Information/BGV form using localStorage; six linked candidate routes are ghost (no page). (verified)
-- [HR screens (login + dashboard)](ui-hr-screens.md) - HR login at / and HR dashboard at /dashboard — create candidate and pipeline tabs on local mock React state, no API calls. (verified)
+- [HR screens (login + dashboard)](ui-hr-screens.md) - HR login (mock) and HR dashboard at /dashboard — loads and creates candidates via /api through the Next.js rewrite proxy. (verified)

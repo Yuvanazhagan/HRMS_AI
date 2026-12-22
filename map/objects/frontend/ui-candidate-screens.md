@@ -23,7 +23,7 @@ Mock-first UI: login accepts anything and pushes to the dashboard; the dashboard
 - `/candidate/login` — `apps/frontend/app/candidate/login/page.tsx` (96 lines): `handleLogin` (`:12`) pushes `/candidate/dashboard` (`:22`); no backend check.
 - `/candidate/dashboard` — `apps/frontend/app/candidate/dashboard/page.tsx` (235 lines): fixed `progress` 70 (`:21`); `sections` list (`:23-31`) with 7 links, only `/candidate/personal-info` exists; **ghost routes**: `/candidate/employment`, `/candidate/education`, `/candidate/address`, `/candidate/pf-uan`, `/candidate/bgv`, `/candidate/documents` (pushing `/candidate/employment` at `:164`); logout → `/candidate/login` (`:64`).
 - `/candidate/personal-info` — `apps/frontend/app/candidate/personal-info/page.tsx` (655 lines): Fresher/Experienced toggle (`:19`), employment history rows, PF/UAN fields; `localStorage.getItem("candidatePersonalInfo")` on load (`:58`); `validateForm` (`:121`); `saveData("Draft"|"Submitted")` (`:176`) writes `localStorage.setItem` (`:202`) and pushes `/candidate/dashboard` (`:215`).
-- No `fetch(` or `/api/` anywhere under `apps/frontend/app/`; `next.config.ts` has no rewrite to `:7071`.
+- Candidate pages make zero `fetch(`/`/api/` calls. `apps/frontend/next.config.ts` now rewrites `/api/*` → `BACKEND_URL` for the HR dashboard, but no candidate page uses it yet.
 
 Citations: `apps/frontend/app/candidate/login/page.tsx:12-22`, `apps/frontend/app/candidate/dashboard/page.tsx:21-164`, `apps/frontend/app/candidate/personal-info/page.tsx:58-215`
 
@@ -31,13 +31,13 @@ Citations: `apps/frontend/app/candidate/login/page.tsx:12-22`, `apps/frontend/ap
 
 - **owns:** candidate browser screens and localStorage state
 - **owned-by:** none
-- **joins:** [ui-hr-screens](ui-hr-screens.md) (same Next app), [http-api](../backend/http-api.md) — **not connected** (expected `/api/auth/login`, `/api/candidates` unused)
+- **joins:** [ui-hr-screens](ui-hr-screens.md) (same Next app; the `/api` rewrite exists for HR), [http-api](../backend/http-api.md) — **candidate pages not connected yet** (`/api/auth/login` unused from UI)
 - **looks-like-but-is-not:** backend candidate records (`candidates` table) — localStorage holds unrelated form data
 
 ## If you change this
 
-- **Hits:** only candidate pages and their links; if wiring to the backend, coordinate with [http-api](../backend/http-api.md) + `next.config.ts` rewrite and add the missing pages listed above.
-- **Does not hit:** backend data, DB, `start-dev.ps1`, backend tests.
+- **Hits:** only candidate pages and their links; if wiring the candidate login to the backend, call `POST /api/auth/login` through the existing `/api` rewrite and add the missing pages listed above.
+- **Does not hit:** backend data, DB, `start-dev.ps1`, backend tests, HR dashboard wiring.
 
 ## Surfaces
 

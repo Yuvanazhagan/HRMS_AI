@@ -1,6 +1,6 @@
 # HRMS_AI — repo map
 
-ICM System map of the HRMS_AI working tree (branch `HRMS_YUVAN`, verified 22 Dec 2026 against the working tree; Day 1 backend + `start-dev` files are uncommitted). The subject tree is the source of truth — this map only routes and cites it.
+ICM System map of the HRMS_AI working tree (branch `HRMS_YUVAN`, verified 22 Dec 2026; welcome-email + HR-dashboard API wiring are uncommitted on top of `9471a8f`). The subject tree is the source of truth — this map only routes and cites it.
 
 ## What this repo is
 
@@ -16,11 +16,12 @@ TechStar AI Preboarding: Python Azure Functions backend + PostgreSQL in `apps/ba
 | understand the demo login | [objects/backend/auth-mock.md](objects/backend/auth-mock.md) | live |
 | change env settings, DB connection or provider switch | [objects/backend/runtime-config.md](objects/backend/runtime-config.md) | live |
 | change file storage | [objects/backend/storage.md](objects/backend/storage.md) | live |
+| change the welcome email or SMTP settings (Mailpit ↔ real SMTP) | [objects/backend/email-notifier.md](objects/backend/email-notifier.md) | live |
 | run or extend the tests | [objects/backend/backend-tests.md](objects/backend/backend-tests.md) | live |
 | see the schema and which tables are actually wired | [objects/data/database-schema.md](objects/data/database-schema.md) | live + ghost |
 | change seeded config, policies or demo candidate | [objects/data/seed-data.md](objects/data/seed-data.md) | live |
 | understand the migrations + seed runner | [objects/data/db-init-script.md](objects/data/db-init-script.md) | live |
-| change HR screens | [objects/frontend/ui-hr-screens.md](objects/frontend/ui-hr-screens.md) | live (mock) |
+| change HR screens (dashboard wired to `/api` via Next rewrite; login still mock) | [objects/frontend/ui-hr-screens.md](objects/frontend/ui-hr-screens.md) | live |
 | change candidate screens or dead links | [objects/frontend/ui-candidate-screens.md](objects/frontend/ui-candidate-screens.md) | live + ghost |
 | change `start-dev` | [objects/dev/start-dev-trigger.md](objects/dev/start-dev-trigger.md) | live |
 | change Docker services or backend dev helper | [objects/dev/local-services.md](objects/dev/local-services.md) | live |
@@ -30,14 +31,14 @@ TechStar AI Preboarding: Python Azure Functions backend + PostgreSQL in `apps/ba
 ## Universes
 
 - **live** — in force, wired, safe to build on.
-- **ghost** — named or filed but not wired: 15 schema tables with no code, 6 UI links with no page, the future `/api` wiring.
+- **ghost** — named or filed but not wired: 15 schema tables with no code, 6 candidate UI links with no page, candidate-side API wiring (login/list pages still mock).
 - **leftover** - removed from the working tree, present only in git history (old backend scaffold at path `platform/` in commit `8729994`, now replaced by the rewritten `apps/backend/`).
 
 ## Names that collide
 
 - `apps/backend/` = backend only; `apps/frontend/` = frontend prototype at repo root (not inside `apps/backend/`).
 - root `start-dev.ps1` starts Docker + DB + backend + frontend; `apps/backend/scripts/dev.ps1` is backend-only.
-- `HRMS_YUVAN` = this integration branch (working tree has uncommitted Day 1 backend); `origin/backend-skeleton` is an older skeleton branch.
+- `HRMS_YUVAN` = this integration branch (working tree adds uncommitted welcome-email + HR API wiring on top of `9471a8f`); `origin/backend-skeleton` is an older skeleton branch.
 - `candidates` table is live; the other 15 schema tables are ghost; 6 candidate sidebar links are ghost routes.
 
 ## Rules for this map

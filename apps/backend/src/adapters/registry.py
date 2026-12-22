@@ -24,3 +24,19 @@ def get_storage():
     from src.adapters.storage.local_fs import LocalFileStore
 
     return LocalFileStore(s.local_store)
+
+
+@lru_cache(maxsize=1)
+def get_email_sender():
+    s = get_settings()
+    from src.services.email import SmtpEmailSender
+
+    return SmtpEmailSender(
+        host=s.smtp_host,
+        port=s.smtp_port,
+        username=s.smtp_user,
+        password=s.smtp_password,
+        sender=s.smtp_from,
+        use_tls=s.smtp_tls,
+        use_ssl=s.smtp_ssl,
+    )

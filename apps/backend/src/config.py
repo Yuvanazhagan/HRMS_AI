@@ -20,6 +20,10 @@ def _s(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
 
 
+def _b(name: str, default: bool = False) -> bool:
+    return _s(name, "true" if default else "false").lower() in ("1", "true", "yes", "on")
+
+
 def _path(name: str, default: str) -> Path:
     raw = Path(_s(name, default))
     return raw if raw.is_absolute() else (ROOT / raw).resolve()
@@ -40,6 +44,15 @@ class Settings:
     blob_container: str = field(default_factory=lambda: _s("BLOB_CONTAINER", "preboarding"))
 
     portal_url: str = field(default_factory=lambda: _s("PORTAL_URL", "http://localhost:3000"))
+
+    # Email (SMTP). Defaults target local Mailpit; point to a real SMTP relay for real delivery.
+    smtp_host: str = field(default_factory=lambda: _s("SMTP_HOST", "localhost"))
+    smtp_port: int = field(default_factory=lambda: int(_s("SMTP_PORT", "1025") or "1025"))
+    smtp_user: str = field(default_factory=lambda: _s("SMTP_USER"))
+    smtp_password: str = field(default_factory=lambda: _s("SMTP_PASSWORD"))
+    smtp_from: str = field(default_factory=lambda: _s("SMTP_FROM", "preboarding@local.test"))
+    smtp_tls: bool = field(default_factory=lambda: _b("SMTP_TLS", False))   # STARTTLS (e.g. port 587)
+    smtp_ssl: bool = field(default_factory=lambda: _b("SMTP_SSL", False))   # implicit TLS (e.g. port 465)
 
     def require_db(self) -> None:
         if not self.pg_dsn:

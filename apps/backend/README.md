@@ -2,9 +2,9 @@
 
 Python **Azure Functions v2** backend for the preboarding platform.
 
-**Status (Day 1):** backend project setup, PostgreSQL schema + seed, local file
-storage, and API skeleton — health, mock HR/candidate login, create/list/get
-candidates, dashboard stats.
+**Status:** backend project setup, PostgreSQL schema + seed, local file storage,
+API skeleton — health, mock HR/candidate login, create/list/get candidates,
+dashboard stats — and welcome email via SMTP on candidate creation.
 
 ## Run locally
 
@@ -29,7 +29,7 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
 | GET | `/api/health` | service status + Postgres and storage checks |
 | POST | `/api/auth/login` | mock login `{role: "hr"\|"candidate", id, password}` |
 | GET | `/api/candidates` | list candidates (newest first) |
-| POST | `/api/candidates` | create candidate (returns `201` + candidate) |
+| POST | `/api/candidates` | create candidate → sends welcome email; returns `201` + candidate + `welcomeEmail` status |
 | GET | `/api/candidates/{id}` | one candidate by TEMP ID |
 | GET | `/api/dashboard/stats` | counts by status and stage |
 
@@ -43,16 +43,29 @@ curl.exe -X POST http://localhost:7071/api/candidates -H "Content-Type: applicat
 curl.exe http://localhost:7071/api/candidates
 ```
 
+## Welcome email (SMTP)
+
+Creating a candidate (`POST /api/candidates`) inserts the row, then sends a welcome
+email (Candidate ID + candidate portal login link) through SMTP. Email failure never
+blocks candidate creation — the response carries `welcomeEmail: {status, to, messageId|error}`.
+
+- **Local default (Mailpit):** `SMTP_HOST=localhost`, `SMTP_PORT=1025`, no auth/TLS.
+  Open <http://localhost:8025> to read captured mail. Mailpit does not deliver to real inboxes.
+- **Real email without Azure:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`
+  and `SMTP_TLS=true` (port 587, e.g. Gmail app password or SendGrid `apikey`) or
+  `SMTP_SSL=true` (port 465). Azure Communication Services can be added later behind the
+  same email service.
+
 ## Layout
 
 ```text
 function_app.py          Functions entry point (exports `app`)
 host.json                Functions host config
-src/config.py            settings from environment / .env
+src/config.py            settings from environment / .env (DB, storage, SMTP, portal URL)
 src/db.py                PostgreSQL connection helper
-src/domain/              pure stdlib validation + TEMP ID generation
+src/domain/              pure stdlib: candidate validation + TEMP ID, welcome email template
 src/adapters/            Postgres candidate repository, file storage (local / Azure Blob)
-src/services/            mock authentication
+src/services/            mock authentication, SMTP email sender
 src/functions/app.py     HTTP routes
 db/migrations/           001_init.sql (tables, indexes)
 db/seed/                 001_seed.sql (clients, config v1, policies, demo candidate)

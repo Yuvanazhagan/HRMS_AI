@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface Candidate {
   id: string;
@@ -31,6 +31,8 @@ export default function Dashboard() {
 
   const [message, setMessage] = useState("");
 
+  const [submitting, setSubmitting] = useState(false);
+
   const [search, setSearch] = useState("");
 
   const [filterStage, setFilterStage] = useState("All");
@@ -42,7 +44,34 @@ export default function Dashboard() {
     });
   };
 
-  const createCandidate = (e: React.FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch("/api/candidates")
+      .then(async (response) => {
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.error || `Request failed (${response.status})`);
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setCandidates(data);
+        }
+      })
+      .catch((error: Error) => {
+        if (!cancelled) {
+          setMessage(`Could not load candidates: ${error.message}`);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const createCandidate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (
@@ -67,28 +96,54 @@ export default function Dashboard() {
       return;
     }
 
-    const candidate: Candidate = {
-      id: `TS-${Date.now().toString(36).toUpperCase()}`,
-      ...form,
-      stage: "Candidate Created",
-      status: "Draft",
-      createdAt: new Date().toLocaleDateString(),
-    };
+    setSubmitting(true);
+    setMessage("");
 
-    setCandidates((previous) => [candidate, ...previous]);
+    try {
+      const response = await fetch("/api/candidates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await response.json().catch(() => ({}));
 
-    setMessage(`Candidate created successfully! ID: ${candidate.id}`);
+      if (!response.ok) {
+        setMessage(data.error || `Could not create candidate (HTTP ${response.status}).`);
+        return;
+      }
 
-    setForm({
-      name: "",
-      mobile: "",
-      email: "",
-      client: "",
-      hiringType: "",
-      position: "",
-    });
+      const candidate: Candidate = data;
+      setCandidates((previous) => [
+        candidate,
+        ...previous.filter((item) => item.id !== candidate.id),
+      ]);
 
-    setActiveTab("pipeline");
+      const email = data.welcomeEmail as
+        | { status?: string; to?: string; error?: string }
+        | undefined;
+      let successMessage = `Candidate created successfully! ID: ${candidate.id}`;
+      if (email?.status === "sent") {
+        successMessage += ` Welcome email sent to ${email.to}.`;
+      } else if (email?.status === "failed") {
+        successMessage += ` Welcome email could not be sent: ${email.error || "unknown error"}.`;
+      }
+      setMessage(successMessage);
+
+      setForm({
+        name: "",
+        mobile: "",
+        email: "",
+        client: "",
+        hiringType: "",
+        position: "",
+      });
+
+      setActiveTab("pipeline");
+    } catch {
+      setMessage("Could not reach the backend API. Make sure the backend is running on port 7071.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const filteredCandidates = candidates.filter((candidate) => {
@@ -419,9 +474,10 @@ export default function Dashboard() {
 
                   <button
                     type="submit"
-                    className="bg-blue-600 text-white px-7 py-3 rounded-lg hover:bg-blue-700"
+                    disabled={submitting}
+                    className="bg-blue-600 text-white px-7 py-3 rounded-lg hover:bg-blue-700 disabled:opacity-60"
                   >
-                    Create Candidate & Save
+                    {submitting ? "Creating..." : "Create Candidate & Save"}
                   </button>
 
                   <button

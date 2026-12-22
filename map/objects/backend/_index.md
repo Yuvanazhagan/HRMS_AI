@@ -2,9 +2,10 @@
 # Backend
 
 - [Mock authentication](auth-mock.md) - authenticate() — demo HR and candidate login that accepts any non-empty password. (verified)
-- [Backend tests (pytest)](backend-tests.md) - 16 pytest tests over domain validation, local storage, mock auth and the Postgres candidate repository. (verified)
+- [Backend tests (pytest)](backend-tests.md) - 22 pytest tests over domain validation, storage, mock auth, welcome email, SMTP sender and the Postgres candidate repository. (verified)
 - [Candidate domain (validation + TEMP ID)](candidate-domain.md) - Pure-stdlib rules that validate a new candidate payload and mint TS-XXXXXXXX IDs. (verified)
 - [Candidate repository (Postgres)](candidate-repository.md) - PostgresCandidateRepository — the only code that reads and writes the candidates table. (verified)
-- [HTTP API (Azure Functions routes)](http-api.md) - Five anonymous Functions routes for health, mock login, candidates and dashboard stats. (verified)
-- [Runtime config, DB helper, provider registry](runtime-config.md) - Settings from env (config.py), psycopg connect/ping (db.py), cached repo/storage factories (registry.py). (verified)
+- [Welcome email (SMTP notifier)](email-notifier.md) - SmtpEmailSender + welcome template; sends on POST /api/candidates via SMTP (Mailpit local or a real relay). (verified)
+- [HTTP API (Azure Functions routes)](http-api.md) - Five anonymous Functions routes for health, mock login, candidates (create sends welcome email) and dashboard stats. (verified)
+- [Runtime config, DB helper, provider registry](runtime-config.md) - Settings from env (config.py incl. SMTP), psycopg connect/ping (db.py), cached repo/storage/email factories (registry.py). (verified)
 - [File storage (local FS + Azure Blob)](storage.md) - FileStore protocol with LocalFileStore and AzureBlobStore; only used by the health check today. (verified)
