@@ -1,0 +1,16 @@
+.venv/
+.env
+local.settings.json
+__pycache__/
+*.pyc
+.pytest_cache/
+data/store/
+data/out/
+data/state/
+data/events.jsonl
+data/doc_index.json
+data/inbox/*
+!data/inbox/.gitkeep
+.azurite/
+*.egg-info/
+_func.*.log
