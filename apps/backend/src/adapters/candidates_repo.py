@@ -2,11 +2,47 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, datetime
 
 from src.config import get_settings
 from src.db import connect
 from src.domain.candidates import new_candidate_id
+from src.domain.workflows import APPROVAL_PLAN, required_doc_types
+
+# Enriched candidate select: workflow counters come from the latest required
+# documents and approval rows so the dashboard can show real progress.
+_SELECT_CANDIDATES = """
+select
+    c.*,
+    coalesce(d.total, 0)::int as documents_total,
+    coalesce(d.verified, 0)::int as documents_verified,
+    coalesce(d.in_review, 0)::int as documents_in_review,
+    coalesce(d.pending_upload, 0)::int as documents_pending_upload,
+    coalesce(a.total, 0)::int as approvals_total,
+    coalesce(a.approved, 0)::int as approvals_approved,
+    coalesce(a.pending, 0)::int as approvals_pending
+from candidates c
+left join (
+    select
+        candidate_id,
+        count(*) filter (where is_latest and is_required)::int as total,
+        count(*) filter (where is_latest and is_required and status = 'VERIFIED')::int as verified,
+        count(*) filter (where is_latest and is_required and status in ('REVIEW', 'VALIDATING'))::int as in_review,
+        count(*) filter (where is_latest and is_required and status in ('STAGED', 'CLARIFY'))::int as pending_upload
+    from documents
+    group by candidate_id
+) d on d.candidate_id = c.id
+left join (
+    select
+        candidate_id,
+        count(*) filter (where status <> 'SKIPPED')::int as total,
+        count(*) filter (where status = 'APPROVED')::int as approved,
+        count(*) filter (where status = 'PENDING')::int as pending
+    from approvals
+    group by candidate_id
+) a on a.candidate_id = c.id
+"""
 
 # API field name -> candidates table column (for optional attributes)
 COLUMN_MAP = {
@@ -69,6 +105,17 @@ def _row_to_dict(row: dict) -> dict:
     for key, value in optional.items():
         if value not in (None, False, ""):
             out[key] = value
+    out.update(
+        {
+            "documentsTotal": int(row.get("documents_total") or 0),
+            "documentsVerified": int(row.get("documents_verified") or 0),
+            "documentsInReview": int(row.get("documents_in_review") or 0),
+            "documentsPendingUpload": int(row.get("documents_pending_upload") or 0),
+            "approvalsTotal": int(row.get("approvals_total") or 0),
+            "approvalsApproved": int(row.get("approvals_approved") or 0),
+            "approvalsPending": int(row.get("approvals_pending") or 0),
+        }
+    )
     return out
 
 
@@ -83,11 +130,18 @@ class PostgresCandidateRepository:
             row = cur.fetchone()
             if not row or row["reg"] is None:
                 raise RuntimeError("candidates table missing - run python scripts\\db_init.py")
+            cur.execute(
+                "select count(*)::int as n from information_schema.columns "
+                "where table_name = 'documents' "
+                "and column_name in ('is_required', 'review_note', 'reviewed_by', 'reviewed_at')"
+            )
+            if int(cur.fetchone()["n"]) < 4:
+                raise RuntimeError("documents workflow columns missing - run python scripts\\db_init.py")
 
     # ---------------------------------------------------------------- reads
     def list(self) -> list[dict]:
         with connect(self.dsn) as conn, conn.cursor() as cur:
-            cur.execute("select * from candidates order by created_at desc, id desc")
+            cur.execute(_SELECT_CANDIDATES + " order by c.created_at desc, c.id desc")
             return [_row_to_dict(r) for r in cur.fetchall()]
 
     def get(self, candidate_id: str) -> dict | None:
@@ -95,7 +149,7 @@ class PostgresCandidateRepository:
             return None
         with connect(self.dsn) as conn, conn.cursor() as cur:
             cur.execute(
-                "select * from candidates where upper(id) = upper(%s)",
+                _SELECT_CANDIDATES + " where upper(c.id) = upper(%s)",
                 (candidate_id.strip(),),
             )
             row = cur.fetchone()
@@ -128,6 +182,42 @@ class PostgresCandidateRepository:
         }
 
     # ---------------------------------------------------------------- writes
+    @staticmethod
+    def _seed_workflow(cur, candidate_id: str, experience_level: str | None) -> None:
+        """Create the required document checklist and initial approval row."""
+        for doc_type in required_doc_types(experience_level):
+            doc_id = hashlib.md5(f"{candidate_id}:{doc_type}:v1".encode("utf-8")).hexdigest()
+            cur.execute(
+                """
+                insert into documents (
+                    id, candidate_id, doc_type, version, status,
+                    is_latest, is_required, created_at, updated_at
+                )
+                values (%s, %s, %s, 1, 'STAGED', true, true, now(), now())
+                on conflict (candidate_id, doc_type, version) do nothing
+                """,
+                (doc_id, candidate_id, doc_type),
+            )
+
+        first = APPROVAL_PLAN[0]
+        cur.execute(
+            """
+            insert into approvals (
+                candidate_id, level, level_name, owner_role, rule_reason,
+                opened_at, due_at, status
+            )
+            values (%s, %s, %s, %s, %s, now(), now() + interval '48 hours', 'PENDING')
+            on conflict (candidate_id, level) do nothing
+            """,
+            (
+                candidate_id,
+                first["level"],
+                first["levelName"],
+                first["ownerRole"],
+                first["ruleReason"],
+            ),
+        )
+
     def create(self, payload: dict) -> dict:
         from psycopg.types.json import Jsonb
 
@@ -165,8 +255,9 @@ class PostgresCandidateRepository:
                         (candidate_id, *values.values()),
                     )
                     row = cur.fetchone()
+                    self._seed_workflow(cur, row["id"], row.get("experience_level"))
                     conn.commit()
-                    return _row_to_dict(row)
+                    return self.get(row["id"]) or _row_to_dict(row)
                 except Exception as exc:  # noqa: BLE001 - retry only on PK collision
                     conn.rollback()
                     if "duplicate key" in str(exc).lower() and not payload.get("id"):

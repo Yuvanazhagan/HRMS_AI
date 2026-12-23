@@ -7,6 +7,7 @@ const BACKEND_URL = (process.env.BACKEND_URL ?? "http://localhost:7071").replace
 
 const nextConfig: NextConfig = {
   /* config options here */
+  devIndicators: false,
   experimental: {
     agentFeedback: true,
   },

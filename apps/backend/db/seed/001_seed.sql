@@ -135,6 +135,36 @@ insert into candidates (id, name, mobile, email, client, client_id, client_type,
 values ('TS-DEMO2345', 'Priya Raghavan', '9876543210', 'priya@example.com', 'Client A', 'client-a', 'customer', 'Client', 'Data Analyst', 'Hyderabad', 'Candidate Created', 'Draft', 'STANDARD', 'AUTO_STANDARD', 1)
 on conflict (id) do nothing;
 
+-- Seed workflow data for the demo candidate (documents + two-level approval flow)
+insert into documents (id, candidate_id, doc_type, version, status, is_latest, is_required, reviewed_by, reviewed_at, created_at, updated_at)
+select md5('TS-DEMO2345:' || d.doc_type || ':v1'), 'TS-DEMO2345', d.doc_type, 1, d.status, true, true,
+       case when d.status = 'VERIFIED' then 'Ravi Menon' else null end,
+       case when d.status = 'VERIFIED' then now() - interval '8 hours' else null end,
+       now() - interval '2 days', now() - interval '4 hours'
+from (
+    values
+        ('pan_card', 'VERIFIED'),
+        ('aadhaar', 'VERIFIED'),
+        ('resume', 'REVIEW'),
+        ('education', 'REVIEW'),
+        ('address_proof', 'REVIEW'),
+        ('passport_photo', 'STAGED'),
+        ('bgv_form', 'STAGED')
+) as d(doc_type, status)
+on conflict (candidate_id, doc_type, version) do nothing;
+
+insert into approvals (candidate_id, level, level_name, owner_role, rule_reason, opened_at, due_at, status, decision, comment, decided_at, decided_by)
+values ('TS-DEMO2345', 1, 'Hiring Manager', 'hiring_manager', 'Default approval matrix - level 1', now() - interval '2 days', now() + interval '1 day', 'APPROVED', 'APPROVED', 'Profile and documents look good.', now() - interval '1 day', 'Ravi Menon')
+on conflict (candidate_id, level) do nothing;
+
+insert into approvals (candidate_id, level, level_name, owner_role, rule_reason, opened_at, due_at, status)
+values ('TS-DEMO2345', 2, 'HR', 'hr', 'Default approval matrix - level 2', now() - interval '1 day', now() + interval '1 day', 'PENDING')
+on conflict (candidate_id, level) do nothing;
+
+update candidates
+set status = 'In Progress', stage = 'Document Review', updated_at = now()
+where id = 'TS-DEMO2345' and status = 'Draft';
+
 insert into schema_migrations (version) values ('001_seed') on conflict (version) do nothing;
 
 commit;

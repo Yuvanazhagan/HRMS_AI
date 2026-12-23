@@ -2,124 +2,265 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { BrandLockup } from "./_components/BrandLogo";
+import { Icon } from "./_components/Icon";
 
 export default function LoginPage() {
+  const router = useRouter();
+
   const [employeeId, setEmployeeId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
+  const [notice, setNotice] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
+  const handleLogin = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setNotice("");
 
-  const handleLogin = (e: React.FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
+    if (!employeeId.trim() || !password) {
+      setError("Please enter Employee ID and Password.");
+      return;
+    }
 
-      if (!employeeId || !password) {
-        setError("Please enter Employee ID and Password.");
-        return;
-      }
+    setError("");
+    setSubmitting(true);
 
-      // Temporary navigation for frontend testing.
-      router.push("/dashboard");
+    // Temporary frontend navigation, same as before; backend mock auth accepts any password.
+    router.push("/dashboard");
   };
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
-
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8">
-
-        <div className="text-center mb-8">
-
-          <h1 className="text-2xl font-bold text-gray-800">
-            HR/TA Login
-          </h1>
-
-          <p className="text-gray-500 mt-2 text-sm">
-            Sign in using your employee credentials
-          </p>
-        </div>
-
-        <form onSubmit={handleLogin} className="space-y-5">
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Employee ID
-            </label>
-
-            <input
-              type="text"
-              placeholder="Enter Employee ID"
-              value={employeeId}
-              onChange={(e) => setEmployeeId(e.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+    <main className="hr-login">
+      <div className="hr-login-shell">
+        <section className="hrl-hero" aria-label="TechStar Preboarding workspace">
+          <svg
+            className="hrl-hero-art"
+            viewBox="0 0 640 760"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <circle cx="560" cy="92" r="190" fill="#ffffff" opacity=".28" />
+            <circle cx="600" cy="670" r="260" fill="#c6e6b4" opacity=".45" />
+            <path
+              d="M0 760 C 130 610 300 565 470 640 C 548 675 602 672 640 640 L640 760 Z"
+              fill="#bfe2ac"
+              opacity=".55"
             />
+            <path
+              d="M230 760 C 320 660 470 636 640 700 L640 760 Z"
+              fill="#a9d693"
+              opacity=".5"
+            />
+          </svg>
+
+          <div className="hrl-brand">
+            <BrandLockup size="lg" />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Password
-            </label>
+          <div className="hrl-hero-copy">
+            <span className="hrl-eyebrow">
+              <Icon name="sparkles" size={14} />
+              HR &amp; TA Workspace
+            </span>
+            <h1>
+              Smart Preboarding.
+              <br />
+              Seamless Onboarding.
+            </h1>
+            <p>
+              Welcome back. Sign in to TechStar Preboarding to track candidate progress,
+              manage document collection and get every new joiner ready for day one.
+            </p>
+          </div>
 
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                placeholder="Enter Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-4 py-3 pr-20 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-              />
+          <ul className="hrl-features">
+            <li>
+              <span className="hrl-feature-icon">
+                <Icon name="users-round" size={19} />
+              </span>
+              <div>
+                <strong>Candidate overview</strong>
+                <p>Monitor every candidate&apos;s preboarding progress at a glance.</p>
+              </div>
+            </li>
+            <li>
+              <span className="hrl-feature-icon">
+                <Icon name="file-check-2" size={19} />
+              </span>
+              <div>
+                <strong>Documents &amp; approvals</strong>
+                <p>Keep verification and readiness checks moving in one place.</p>
+              </div>
+            </li>
+            <li>
+              <span className="hrl-feature-icon">
+                <Icon name="rocket" size={19} />
+              </span>
+              <div>
+                <strong>Ready-to-join visibility</strong>
+                <p>See who is cleared for their joining date in real time.</p>
+              </div>
+            </li>
+          </ul>
+
+          <div className="hrl-hero-strip">
+            <span className="hrl-hero-chip">
+              <i className="hrl-chip-dot" />
+              Secure HR / TA access
+            </span>
+            <span className="hrl-hero-chip">
+              <Icon name="shield-check" size={14} />
+              Preboarding command center
+            </span>
+          </div>
+        </section>
+
+        <section className="hrl-panel">
+          <div className="hrl-card">
+            <div className="hrl-mobile-brand">
+              <BrandLockup size="md" />
+            </div>
+
+            <div className="hrl-card-head">
+              <span className="hrl-card-icon">
+                <Icon name="lock-keyhole" size={21} />
+              </span>
+              <h2>HR / TA Login</h2>
+              <p>Sign in using your employee credentials</p>
+            </div>
+
+            <form className="hrl-form" onSubmit={handleLogin} noValidate>
+              <div className="hr-field">
+                <label className="hr-label" htmlFor="employee-id">
+                  Employee ID
+                </label>
+                <div className="hr-input-wrap">
+                  <Icon name="user-round" size={17} />
+                  <input
+                    id="employee-id"
+                    className="hr-input hrl-input"
+                    type="text"
+                    placeholder="Enter Employee ID"
+                    value={employeeId}
+                    onChange={(event) => {
+                      setEmployeeId(event.target.value);
+                      if (error) setError("");
+                      if (notice) setNotice("");
+                    }}
+                    autoComplete="username"
+                  />
+                </div>
+              </div>
+
+              <div className="hr-field">
+                <label className="hr-label" htmlFor="employee-password">
+                  Password
+                </label>
+                <div className="hr-input-wrap">
+                  <Icon name="lock-keyhole" size={17} />
+                  <input
+                    id="employee-password"
+                    className="hr-input hrl-input hrl-input-password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Enter Password"
+                    value={password}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      if (error) setError("");
+                      if (notice) setNotice("");
+                    }}
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    className="hrl-eye"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    <Icon name={showPassword ? "eye-off" : "eye"} size={17} />
+                    <span>{showPassword ? "Hide" : "Show"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="hrl-row">
+                <label className="hrl-check">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                  />
+                  <span>Remember me</span>
+                </label>
+
+                <button
+                  type="button"
+                  className="hrl-link-btn"
+                  onClick={() => {
+                    setNotice("Contact your HR administrator to reset your password.");
+                    setError("");
+                  }}
+                >
+                  Forgot Password?
+                </button>
+              </div>
+
+              {error && (
+                <div className="hrl-alert hrl-alert-error" role="alert">
+                  <Icon name="circle-alert" size={16} />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {notice && (
+                <div className="hrl-alert hrl-alert-info" role="status">
+                  <Icon name="info" size={16} />
+                  <span>{notice}</span>
+                </div>
+              )}
 
               <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-3 text-sm text-blue-600 font-medium"
+                type="submit"
+                className="hr-btn hr-btn-primary hrl-submit"
+                disabled={submitting}
               >
-                {showPassword ? "Hide" : "Show"}
+                {submitting ? (
+                  <>
+                    <span className="hr-spinner hr-spinner-sm" />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Login
+                    <Icon name="arrow-right" size={17} />
+                  </>
+                )}
               </button>
-            </div>
+            </form>
+
+            <p className="hrl-demo-hint">
+              <Icon name="info" size={14} />
+              POC demo login: enter any Employee ID and any non-empty password.
+            </p>
+
+            <div className="hrl-divider" />
+
+            <p className="hrl-candidate-link">
+              Are you a candidate?{" "}
+              <a href="/candidate/login">
+                Go to the candidate portal
+                <Icon name="arrow-up-right" size={14} />
+              </a>
+            </p>
           </div>
 
-          <div className="flex items-center justify-between text-sm">
-
-            <label className="flex items-center gap-2 text-gray-600">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="h-4 w-4 accent-blue-600"
-              />
-              Remember me
-            </label>
-
-            <a
-              href="/forgot-password"
-              className="text-blue-600 hover:underline"
-            >
-              Forgot Password?
-            </a>
-
-          </div>
-
-          {error && (
-            <p className="text-sm text-red-600">{error}</p>
-          )}
-
-          <button
-            type="submit"
-            className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700 transition"
-          >
-            Login
-          </button>
-
-        </form>
-
-        <div className="mt-8 border-t pt-5 text-center">
-          <p className="text-xs text-gray-400">
-            © 2026 Employee Portal. All rights reserved.
+          <p className="hrl-copyright">
+            © 2026 TechStar Group. All rights reserved.
           </p>
-        </div>
-
+        </section>
       </div>
     </main>
   );

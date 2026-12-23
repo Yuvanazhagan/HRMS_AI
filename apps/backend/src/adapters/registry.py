@@ -15,6 +15,13 @@ def get_candidate_repo():
 
 
 @lru_cache(maxsize=1)
+def get_workflow_repo():
+    from src.adapters.workflows_repo import PostgresWorkflowRepository
+
+    return PostgresWorkflowRepository(get_settings().pg_dsn)
+
+
+@lru_cache(maxsize=1)
 def get_storage():
     s = get_settings()
     if s.storage == "azure":

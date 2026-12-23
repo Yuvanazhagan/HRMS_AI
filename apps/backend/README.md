@@ -2,9 +2,10 @@
 
 Python **Azure Functions v2** backend for the preboarding platform.
 
-**Status:** backend project setup, PostgreSQL schema + seed, local file storage,
-API skeleton — health, mock HR/candidate login, create/list/get candidates,
-dashboard stats — and welcome email via SMTP on candidate creation.
+**Status:** PostgreSQL schema + seed, local file storage, mock HR/candidate login,
+create/list/get candidates, dashboard stats, welcome email via SMTP on candidate
+creation, plus persisted **Document Review**, **Approvals**, **Reports** and
+**Settings** workflows.
 
 ## Run locally
 
@@ -30,8 +31,30 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
 | POST | `/api/auth/login` | mock login `{role: "hr"\|"candidate", id, password}` |
 | GET | `/api/candidates` | list candidates (newest first) |
 | POST | `/api/candidates` | create candidate → sends welcome email; returns `201` + candidate + `welcomeEmail` status |
-| GET | `/api/candidates/{id}` | one candidate by TEMP ID |
+| GET | `/api/candidates/{id}` | one candidate by TEMP ID (includes document/approval counters) |
 | GET | `/api/dashboard/stats` | counts by status and stage |
+| GET | `/api/documents` | document review queue + status summary (`?status=`, `?search=`) |
+| PATCH | `/api/documents/{document_id}` | review action `{action, note?, actor?}` — `MARK_RECEIVED`, `VERIFY`, `REQUEST_CLARIFICATION`, `REJECT`, `REOPEN` |
+| GET | `/api/approvals` | approval steps + summary (`?status=`, `?search=`) |
+| PATCH | `/api/approvals/{approval_id}` | decision `{action, comment?, actor?}` — `APPROVE`, `REJECT`, `RETURN`, `REOPEN` |
+| GET | `/api/settings` | persisted HR/TA workspace settings + defaults |
+| PUT | `/api/settings` | validate + persist settings (partial updates allowed) |
+| GET | `/api/reports/summary` | aggregate report (`?range=30d\|month\|all`) |
+| GET | `/api/reports/export` | CSV export of candidate workflow data (`?range=`) |
+
+### Workflow modules
+
+- Creating a candidate seeds the required document checklist (all `STAGED`) and
+  the first approval level (`Hiring Manager`, `PENDING`).
+- Document or approval actions recompute the candidate's `status` + `stage`
+  (`Draft / Candidate Created` → `In Progress / Document Review` →
+  `In Progress / Approval Workflow` → `Completed / Ready to Join`), write an
+  `audit_events` row, and are persisted in PostgreSQL.
+- Approving level 1 activates level 2 (`HR`) automatically; approving the final
+  level completes the candidate once all required documents are verified.
+- Existing candidates are backfilled by migration `002_workflows.sql`; the seeded
+  `TS-DEMO2345` candidate starts with mixed documents and level 1 approved.
+- Settings are stored in the singleton `hr_settings` row and persist across users.
 
 Create candidate body (required: `name`, `mobile` 10 digits, `email`, `client`,
 `hiringType`, `position`; optional: `location`, `clientType`, `joiningDate`,
@@ -63,12 +86,12 @@ function_app.py          Functions entry point (exports `app`)
 host.json                Functions host config
 src/config.py            settings from environment / .env (DB, storage, SMTP, portal URL)
 src/db.py                PostgreSQL connection helper
-src/domain/              pure stdlib: candidate validation + TEMP ID, welcome email template
-src/adapters/            Postgres candidate repository, file storage (local / Azure Blob)
+src/domain/              pure stdlib: candidates, workflows, welcome email template
+src/adapters/            Postgres candidate + workflow repositories, file storage (local / Azure Blob)
 src/services/            mock authentication, SMTP email sender
 src/functions/app.py     HTTP routes
-db/migrations/           001_init.sql (tables, indexes)
-db/seed/                 001_seed.sql (clients, config v1, policies, demo candidate)
+db/migrations/           001_init.sql (tables, indexes) + 002_workflows.sql (review/approval/settings)
+db/seed/                 001_seed.sql (clients, config v1, policies, demo candidate + workflow rows)
 scripts/db_init.py       applies migrations + seed (tracks schema_migrations)
 scripts/dev.ps1          starts Azurite + Functions host (PY_PYTHON=3.11)
 tests/                   pytest suite
