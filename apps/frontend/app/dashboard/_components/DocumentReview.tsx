@@ -191,6 +191,9 @@ export function DocumentReview({
     setSelected(updated);
     setNotice(message);
     onChanged();
+    // Candidate status/stage can change with a document action; refetch so every
+    // document in the group carries the fresh candidate fields.
+    void refresh();
   };
 
   const trimmedSearch = search.trim();

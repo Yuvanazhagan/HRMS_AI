@@ -103,20 +103,59 @@ if (-not (Test-Path $envFile)) {
     Write-Host 'Created apps\backend\.env from .env.example' -ForegroundColor DarkGray
 }
 $localSettings = Join-Path $Backend 'local.settings.json'
-if (-not (Test-Path $localSettings)) {
-    $workerValues = [ordered]@{
-        AzureWebJobsStorage           = 'UseDevelopmentStorage=true'
-        FUNCTIONS_WORKER_RUNTIME      = 'python'
+$settingsObj = $null
+$settingsCreated = $false
+$settingsChanged = $false
+if (Test-Path $localSettings) {
+    try {
+        $settingsObj = Get-Content -Path $localSettings -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        Write-Host 'Warning: existing apps\backend\local.settings.json is not valid JSON - leaving it unchanged.' -ForegroundColor Yellow
+    }
+} else {
+    $settingsObj = [pscustomobject]@{ IsEncrypted = $false; Values = [pscustomobject]@{} }
+    $settingsCreated = $true
+    $settingsChanged = $true
+}
+if ($null -ne $settingsObj) {
+    if (-not ($settingsObj.PSObject.Properties.Name -contains 'IsEncrypted')) {
+        $settingsObj | Add-Member -NotePropertyName IsEncrypted -NotePropertyValue $false
+        $settingsChanged = $true
+    }
+    if (-not ($settingsObj.PSObject.Properties.Name -contains 'Values') -or $null -eq $settingsObj.Values) {
+        $settingsObj | Add-Member -NotePropertyName Values -NotePropertyValue ([pscustomobject]@{}) -Force
+        $settingsChanged = $true
+    }
+    $desiredValues = [ordered]@{
+        AzureWebJobsStorage             = 'UseDevelopmentStorage=true'
+        FUNCTIONS_WORKER_RUNTIME        = 'python'
         PYTHON_ENABLE_WORKER_EXTENSIONS = '0'
     }
     if ($UseVenv) {
-        $workerValues['languageWorkers__python__defaultExecutablePath'] = $PythonExe
+        $desiredValues['languageWorkers__python__defaultExecutablePath'] = $PythonExe
     }
-    [ordered]@{
-        IsEncrypted = $false
-        Values      = $workerValues
-    } | ConvertTo-Json -Depth 4 | Set-Content -Path $localSettings -Encoding UTF8
-    Write-Host 'Created apps\backend\local.settings.json' -ForegroundColor DarkGray
+    foreach ($key in $desiredValues.Keys) {
+        $prop = $settingsObj.Values.PSObject.Properties[$key]
+        if ($null -eq $prop -or [string]::IsNullOrEmpty([string]$prop.Value)) {
+            $settingsObj.Values | Add-Member -NotePropertyName $key -NotePropertyValue $desiredValues[$key] -Force
+            $settingsChanged = $true
+        }
+    }
+    if ($UseVenv) {
+        $prop = $settingsObj.Values.PSObject.Properties['languageWorkers__python__defaultExecutablePath']
+        if ($null -eq $prop -or $prop.Value -ne $PythonExe) {
+            $settingsObj.Values | Add-Member -NotePropertyName 'languageWorkers__python__defaultExecutablePath' -NotePropertyValue $PythonExe -Force
+            $settingsChanged = $true
+        }
+    }
+    if ($settingsChanged) {
+        $settingsObj | ConvertTo-Json -Depth 6 | Set-Content -Path $localSettings -Encoding UTF8
+        if ($settingsCreated) {
+            Write-Host 'Created apps\backend\local.settings.json' -ForegroundColor DarkGray
+        } else {
+            Write-Host 'Updated apps\backend\local.settings.json (Python runtime settings)' -ForegroundColor DarkGray
+        }
+    }
 }
 
 # ---------------------------------------------------------------- docker

@@ -167,11 +167,7 @@ function chainStateFor(group: CandidateApprovalGroup, totalLevels: number): Chai
   return { label: "Pending", tone: "pending", detail: "Awaiting next approval" };
 }
 
-function matchesCandidateGroup(
-  group: CandidateApprovalGroup,
-  plan: ApprovalPlanStep[],
-  query: string,
-): boolean {
+function matchesCandidateGroup(group: CandidateApprovalGroup, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
 
@@ -184,7 +180,6 @@ function matchesCandidateGroup(
     group.candidateHiringType,
     group.candidateStatus,
     group.candidateStage,
-    ...plan.map((step) => `${step.levelName} ${step.ownerRole}`),
   ]
     .join(" ")
     .toLowerCase();
@@ -281,8 +276,8 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
 
   const trimmedSearch = search.trim();
   const searchFilteredGroups = useMemo(
-    () => candidateGroups.filter((group) => matchesCandidateGroup(group, plan, search)),
-    [candidateGroups, plan, search],
+    () => candidateGroups.filter((group) => matchesCandidateGroup(group, search)),
+    [candidateGroups, search],
   );
   const filteredGroups = useMemo(
     () =>

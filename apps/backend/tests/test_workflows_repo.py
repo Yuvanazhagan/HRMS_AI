@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from psycopg.errors import CheckViolation
 
 from src.adapters.candidates_repo import PostgresCandidateRepository
 from src.adapters.workflows_repo import PostgresWorkflowRepository
@@ -187,7 +188,7 @@ def test_document_agent_confidence_roundtrip():
         )
         assert reread["agentConfidence"] == pytest.approx(0.92, abs=1e-4)
 
-        with pytest.raises(Exception):
+        with pytest.raises(CheckViolation):
             with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
                 cur.execute(
                     "update documents set agent_confidence = %s where id = %s",

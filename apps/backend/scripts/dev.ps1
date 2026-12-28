@@ -14,17 +14,57 @@ foreach ($cmd in 'azurite', 'func') {
 $VenvPython = Join-Path $Backend '.venv\Scripts\python.exe'
 if (Test-Path $VenvPython) {
     Write-Host "Using Python from .venv: $VenvPython" -ForegroundColor DarkGray
-    if (-not (Test-Path (Join-Path $Backend 'local.settings.json'))) {
-        [ordered]@{
-            IsEncrypted = $false
-            Values      = [ordered]@{
-                AzureWebJobsStorage                                 = 'UseDevelopmentStorage=true'
-                FUNCTIONS_WORKER_RUNTIME                            = 'python'
-                PYTHON_ENABLE_WORKER_EXTENSIONS                     = '0'
-                languageWorkers__python__defaultExecutablePath      = $VenvPython
+
+    $localSettings = Join-Path $Backend 'local.settings.json'
+    $settingsObj = $null
+    $settingsCreated = $false
+    $settingsChanged = $false
+    if (Test-Path $localSettings) {
+        try {
+            $settingsObj = Get-Content -Path $localSettings -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            Write-Host 'Warning: existing apps\backend\local.settings.json is not valid JSON - leaving it unchanged.' -ForegroundColor Yellow
+        }
+    } else {
+        $settingsObj = [pscustomobject]@{ IsEncrypted = $false; Values = [pscustomobject]@{} }
+        $settingsCreated = $true
+        $settingsChanged = $true
+    }
+    if ($null -ne $settingsObj) {
+        if (-not ($settingsObj.PSObject.Properties.Name -contains 'IsEncrypted')) {
+            $settingsObj | Add-Member -NotePropertyName IsEncrypted -NotePropertyValue $false
+            $settingsChanged = $true
+        }
+        if (-not ($settingsObj.PSObject.Properties.Name -contains 'Values') -or $null -eq $settingsObj.Values) {
+            $settingsObj | Add-Member -NotePropertyName Values -NotePropertyValue ([pscustomobject]@{}) -Force
+            $settingsChanged = $true
+        }
+        $desiredValues = [ordered]@{
+            AzureWebJobsStorage             = 'UseDevelopmentStorage=true'
+            FUNCTIONS_WORKER_RUNTIME        = 'python'
+            PYTHON_ENABLE_WORKER_EXTENSIONS = '0'
+            languageWorkers__python__defaultExecutablePath = $VenvPython
+        }
+        foreach ($key in $desiredValues.Keys) {
+            $prop = $settingsObj.Values.PSObject.Properties[$key]
+            if ($null -eq $prop -or [string]::IsNullOrEmpty([string]$prop.Value)) {
+                $settingsObj.Values | Add-Member -NotePropertyName $key -NotePropertyValue $desiredValues[$key] -Force
+                $settingsChanged = $true
             }
-        } | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $Backend 'local.settings.json') -Encoding UTF8
-        Write-Host 'Created apps\backend\local.settings.json' -ForegroundColor DarkGray
+        }
+        $prop = $settingsObj.Values.PSObject.Properties['languageWorkers__python__defaultExecutablePath']
+        if ($null -eq $prop -or $prop.Value -ne $VenvPython) {
+            $settingsObj.Values | Add-Member -NotePropertyName 'languageWorkers__python__defaultExecutablePath' -NotePropertyValue $VenvPython -Force
+            $settingsChanged = $true
+        }
+        if ($settingsChanged) {
+            $settingsObj | ConvertTo-Json -Depth 6 | Set-Content -Path $localSettings -Encoding UTF8
+            if ($settingsCreated) {
+                Write-Host 'Created apps\backend\local.settings.json' -ForegroundColor DarkGray
+            } else {
+                Write-Host 'Updated apps\backend\local.settings.json (Python interpreter path)' -ForegroundColor DarkGray
+            }
+        }
     }
     Remove-Item Env:PY_PYTHON -ErrorAction SilentlyContinue
 } else {

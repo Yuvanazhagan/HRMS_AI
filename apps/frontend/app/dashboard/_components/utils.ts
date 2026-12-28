@@ -299,10 +299,10 @@ export function getAgentConfidenceDisplay(
     return { label: "Awaiting Agent Validation", tone: "neutral" };
   }
   const percent = Math.round(value * 100);
-  if (value >= 0.85) {
+  if (percent >= 85) {
     return { label: `Agent confidence ${percent}%`, tone: "approved" };
   }
-  if (value >= 0.6) {
+  if (percent >= 60) {
     return { label: `Agent confidence ${percent}%`, tone: "pending" };
   }
   return { label: `Agent confidence ${percent}%`, tone: "rejected" };

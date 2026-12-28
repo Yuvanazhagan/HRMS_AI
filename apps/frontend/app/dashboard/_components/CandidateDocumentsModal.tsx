@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Icon } from "../../_components/Icon";
 import {
   formatShortDate,
@@ -39,9 +39,22 @@ export function CandidateDocumentsModal({
   onClose,
   onSelectDocument,
 }: CandidateDocumentsModalProps) {
+  const onCloseRef = useRef(onClose);
+  const docModalOpenRef = useRef(docModalOpen);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    docModalOpenRef.current = docModalOpen;
+  }, [docModalOpen]);
+
+  // Mount-only scroll lock: nested child modals may change body overflow while
+  // this modal stays open, so the original value must be restored on unmount.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !docModalOpen) onClose();
+      if (event.key === "Escape" && !docModalOpenRef.current) onCloseRef.current();
     };
     document.addEventListener("keydown", handleKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -50,7 +63,7 @@ export function CandidateDocumentsModal({
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose, docModalOpen]);
+  }, []);
 
   const orderedDocs = useMemo(() => {
     return [...group.docs].sort((a, b) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../_components/Icon";
 import {
   formatDateTime,
@@ -79,9 +79,22 @@ export function CandidateApprovalsModal({
     .map((item) => `${item.id}:${item.status}:${item.decidedAt ?? ""}`)
     .join("|");
 
+  const onCloseRef = useRef(onClose);
+  const decisionOpenRef = useRef(decisionOpen);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    decisionOpenRef.current = decisionOpen;
+  }, [decisionOpen]);
+
+  // Mount-only scroll lock: the child decision modal toggles body overflow while
+  // this modal stays open, so the original value must be restored on unmount.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !decisionOpen) onClose();
+      if (event.key === "Escape" && !decisionOpenRef.current) onCloseRef.current();
     };
     document.addEventListener("keydown", handleKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -90,7 +103,7 @@ export function CandidateApprovalsModal({
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose, decisionOpen]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -286,7 +299,9 @@ export function CandidateApprovalsModal({
               ? getApprovalStatusDisplay(approval.status)
               : { label: "Not Started", tone: "neutral" as const };
             const matchesTab =
-              approval !== null && matchesApprovalTab(approval.status, activeTab);
+              activeTab !== "ALL" &&
+              approval !== null &&
+              matchesApprovalTab(approval.status, activeTab);
             const canAct =
               approval !== null &&
               (approval.status === "PENDING" ||

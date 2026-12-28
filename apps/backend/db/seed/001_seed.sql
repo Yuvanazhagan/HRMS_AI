@@ -51,12 +51,12 @@ select
       "approval_matrix": {
         "default_levels": [
           {"level": 1, "name": "Hiring Manager", "owner_role": "hiring_manager", "condition": "always"},
-          {"level": 2, "name": "Business / Finance", "owner_role": "finance", "condition": "margin_pct < 20 or offered_ctc >= 1500000"},
-          {"level": 3, "name": "HR", "owner_role": "hr", "condition": "always"}
+          {"level": 2, "name": "Business Head", "owner_role": "business_head", "condition": "always"},
+          {"level": 3, "name": "Vice President", "owner_role": "vice_president", "condition": "always"}
         ],
         "rules": [
-          {"when": "margin_pct < 10", "add_levels": ["finance_head"], "code": "LOW_MARGIN_ESCALATION"},
-          {"when": "hiring_type = internal", "skip_levels": ["finance"], "code": "INTERNAL_FAST_TRACK"}
+          {"when": "margin_pct < 10", "add_levels": ["vice_president"], "code": "LOW_MARGIN_ESCALATION"},
+          {"when": "hiring_type = internal", "skip_levels": ["business_head"], "code": "INTERNAL_FAST_TRACK"}
         ],
         "rejection_path": "return_to_fitment"
       },
