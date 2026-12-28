@@ -57,6 +57,7 @@ def test_new_candidate_gets_documents_and_first_approval():
         docs = wf_repo.list_documents(search=payload["email"])
         assert len(docs["items"]) == 7
         assert all(d["status"] == "STAGED" for d in docs["items"])
+        assert all(d["agentConfidence"] is None for d in docs["items"])
 
         approvals = wf_repo.list_approvals(search=payload["email"])
         assert len(approvals["items"]) == 1
@@ -159,6 +160,39 @@ def test_document_and_approval_flow_persists_and_completes_candidate():
         final, error = wf_repo.update_document(pan_now["id"], "VERIFY", actor=actor)
         assert error is None and final["document"]["status"] == "VERIFIED"
         assert final["candidate"]["status"] == "Completed"
+    finally:
+        _delete_candidate(cand_repo.dsn, cid)
+
+
+def test_document_agent_confidence_roundtrip():
+    cand_repo, wf_repo = _repo_pair()
+    payload = _payload()
+    created = cand_repo.create(payload)
+    cid = created["id"]
+    try:
+        docs = wf_repo.list_documents(search=payload["email"])["items"]
+        pan = next(d for d in docs if d["docType"] == "pan_card")
+        assert pan["agentConfidence"] is None
+
+        with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                "update documents set agent_confidence = %s where id = %s",
+                (0.92, pan["id"]),
+            )
+
+        reread = next(
+            d
+            for d in wf_repo.list_documents(search=payload["email"])["items"]
+            if d["id"] == pan["id"]
+        )
+        assert reread["agentConfidence"] == pytest.approx(0.92, abs=1e-4)
+
+        with pytest.raises(Exception):
+            with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
+                cur.execute(
+                    "update documents set agent_confidence = %s where id = %s",
+                    (1.5, pan["id"]),
+                )
     finally:
         _delete_candidate(cand_repo.dsn, cid)
 

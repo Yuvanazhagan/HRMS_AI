@@ -88,6 +88,7 @@ export interface ReviewDocument {
   reviewNote: string | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  agentConfidence: number | null;
   createdAt: string;
   updatedAt: string;
 }

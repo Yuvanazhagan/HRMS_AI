@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react";
 import { Icon } from "../../_components/Icon";
 import {
   formatShortDate,
+  getAgentConfidenceDisplay,
   getDocumentStatusDisplay,
   getInitials,
   matchesDocumentTab,
@@ -171,6 +172,7 @@ export function CandidateDocumentsModal({
         <div className="hr-candidate-docs-list">
           {orderedDocs.map((doc) => {
             const docStatus = getDocumentStatusDisplay(doc.status);
+            const confidence = getAgentConfidenceDisplay(doc.agentConfidence);
             const highlighted =
               activeTab !== "ALL" && matchesDocumentTab(doc.status, activeTab);
             const actionLabel = doc.status === "VERIFIED" ? "View" : "Review";
@@ -192,8 +194,16 @@ export function CandidateDocumentsModal({
                     Updated {formatShortDate(doc.updatedAt)}
                   </span>
                 </span>
-                <span className={`hr-pill hr-pill-${docStatus.tone}`}>
-                  {docStatus.label}
+                <span className="hr-pill-stack">
+                  <span className={`hr-pill hr-pill-${docStatus.tone}`}>
+                    {docStatus.label}
+                  </span>
+                  <span
+                    className={`hr-pill hr-pill-${confidence.tone}`}
+                    title="AI agent confidence score"
+                  >
+                    {confidence.label}
+                  </span>
                 </span>
                 <span className="hr-candidate-doc-action">
                   {actionLabel}

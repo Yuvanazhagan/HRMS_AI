@@ -4321,7 +4321,9 @@
 .hr-pill-stack {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
+  flex: none;
 }
 
 .hr-candidate-docs-modal {

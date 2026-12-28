@@ -57,6 +57,9 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
   migrated to the 3-level chain by `004_approval_chain.sql`; the seeded
   `TS-DEMO2345` candidate starts with mixed documents and level 1 approved.
 - Settings are stored in the singleton `hr_settings` row and persist across users.
+- Each document row has an optional `agent_confidence` (0–1) column for the planned
+  AI validation agent; `GET /api/documents` exposes it as `agentConfidence`
+  (`null` until the agent writes a score).
 
 Create candidate body (required: `name`, `mobile` 10 digits, `email`, `client`,
 `hiringType`, `position`; optional: `location`, `clientType`, `joiningDate`,

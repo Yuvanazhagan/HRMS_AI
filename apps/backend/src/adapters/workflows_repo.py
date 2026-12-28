@@ -130,6 +130,7 @@ select
     d.review_note,
     d.reviewed_by,
     d.reviewed_at,
+    d.agent_confidence,
     d.created_at,
     d.updated_at,
     c.name as candidate_name,
@@ -178,6 +179,9 @@ def _doc_item(row: dict) -> dict:
         "reviewNote": row["review_note"],
         "reviewedBy": row["reviewed_by"],
         "reviewedAt": _iso(row["reviewed_at"]),
+        "agentConfidence": (
+            float(row["agent_confidence"]) if row.get("agent_confidence") is not None else None
+        ),
         "createdAt": _iso(row["created_at"]),
         "updatedAt": _iso(row["updated_at"]),
     }
@@ -345,9 +349,10 @@ class PostgresWorkflowRepository:
             cur.execute(
                 "select count(*)::int as n from information_schema.columns "
                 "where table_name = 'documents' "
-                "and column_name in ('is_required', 'review_note', 'reviewed_by', 'reviewed_at')"
+                "and column_name in ('is_required', 'review_note', 'reviewed_by', "
+                "'reviewed_at', 'agent_confidence')"
             )
-            if int(cur.fetchone()["n"]) < 4:
+            if int(cur.fetchone()["n"]) < 5:
                 raise RuntimeError("documents workflow columns missing - run python scripts\\db_init.py")
 
     # ---------------------------------------------------------------- documents

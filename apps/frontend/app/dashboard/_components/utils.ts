@@ -292,6 +292,22 @@ export function summarizeDocuments(items: ReviewDocument[]): DocumentSummary {
   );
 }
 
+export function getAgentConfidenceDisplay(
+  value: number | null | undefined,
+): WorkflowStatusDisplay {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return { label: "Awaiting Agent Validation", tone: "neutral" };
+  }
+  const percent = Math.round(value * 100);
+  if (value >= 0.85) {
+    return { label: `Agent confidence ${percent}%`, tone: "approved" };
+  }
+  if (value >= 0.6) {
+    return { label: `Agent confidence ${percent}%`, tone: "pending" };
+  }
+  return { label: `Agent confidence ${percent}%`, tone: "rejected" };
+}
+
 export function matchesApprovalTab(status: string, tab: ApprovalTab): boolean {
   if (tab === "ALL") return true;
   return status === tab;
