@@ -93,7 +93,7 @@ export function ApprovalDecisionModal({
         body: JSON.stringify({
           action: config.action,
           comment: cleanComment || undefined,
-          actor: "Ravi Menon",
+          actor: "Ravi",
         }),
       });
       const data = await response.json().catch(() => ({}));

@@ -16,12 +16,14 @@ interface BrandLockupProps {
   size?: BrandLockupSize;
   className?: string;
   hideTagline?: boolean;
+  subtitle?: string;
 }
 
 export function BrandLockup({
   size = "md",
   className,
   hideTagline = false,
+  subtitle = PRODUCT_TAGLINE,
 }: BrandLockupProps) {
   const logoWidth = LOGO_WIDTHS[size];
   return (
@@ -43,7 +45,7 @@ export function BrandLockup({
           <span className="hr-brand-tagline-sep" aria-hidden="true">
             ·
           </span>
-          <span className="hr-brand-tagline-sub">HR &amp; TA Workspace</span>
+          <span className="hr-brand-tagline-sub">{subtitle}</span>
         </div>
       )}
     </div>

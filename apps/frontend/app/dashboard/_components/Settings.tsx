@@ -134,7 +134,7 @@ export function Settings() {
       const response = await fetch("/api/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, actor: "Ravi Menon" }),
+        body: JSON.stringify({ ...form, actor: "Ravi" }),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -340,7 +340,7 @@ export function Settings() {
                       className="hr-input"
                       value={form.hrContactName}
                       onChange={(event) => updateField("hrContactName", event.target.value)}
-                      placeholder="Ravi Menon"
+                      placeholder="Ravi"
                       maxLength={80}
                       required
                     />

@@ -5,6 +5,7 @@ import { Icon } from "../../_components/Icon";
 import {
   formatShortDate,
   getAgentConfidenceDisplay,
+  getDocumentAgentConfidence,
   getDocumentStatusDisplay,
   getInitials,
   matchesDocumentTab,
@@ -185,7 +186,7 @@ export function CandidateDocumentsModal({
         <div className="hr-candidate-docs-list">
           {orderedDocs.map((doc) => {
             const docStatus = getDocumentStatusDisplay(doc.status);
-            const confidence = getAgentConfidenceDisplay(doc.agentConfidence);
+            const confidence = getAgentConfidenceDisplay(getDocumentAgentConfidence(doc));
             const highlighted =
               activeTab !== "ALL" && matchesDocumentTab(doc.status, activeTab);
             const actionLabel = doc.status === "VERIFIED" ? "View" : "Review";

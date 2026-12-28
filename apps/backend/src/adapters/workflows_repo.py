@@ -17,10 +17,12 @@ from typing import Any
 
 from src.config import get_settings
 from src.db import connect
+from src.domain.profile import validate_profile
 from src.domain.workflows import (
     SETTINGS_DEFAULTS,
     approval_action,
     approval_plan,
+    candidate_document_submission,
     derive_workflow_state,
     doc_label,
     document_action,
@@ -131,6 +133,7 @@ select
     d.reviewed_by,
     d.reviewed_at,
     d.agent_confidence,
+    d.validation_summary,
     d.created_at,
     d.updated_at,
     c.name as candidate_name,
@@ -161,6 +164,11 @@ order by
 
 
 def _doc_item(row: dict) -> dict:
+    summary = row.get("validation_summary") or {}
+    upload = summary.get("candidateUpload") if isinstance(summary, dict) else None
+    upload = upload if isinstance(upload, dict) else {}
+    validation = summary.get("validation") if isinstance(summary, dict) else None
+    validation = validation if isinstance(validation, dict) else None
     return {
         "id": row["id"],
         "candidateId": row["candidate_id"],
@@ -182,9 +190,38 @@ def _doc_item(row: dict) -> dict:
         "agentConfidence": (
             float(row["agent_confidence"]) if row.get("agent_confidence") is not None else None
         ),
+        "fileName": upload.get("filename"),
+        "uploadedAt": upload.get("submittedAt"),
+        "candidateNote": upload.get("note"),
+        "validation": validation,
         "createdAt": _iso(row["created_at"]),
         "updatedAt": _iso(row["updated_at"]),
     }
+
+
+def _doc_summary_from_items(items: list[dict]) -> dict:
+    summary = {
+        "total": 0,
+        "verified": 0,
+        "inReview": 0,
+        "awaitingUpload": 0,
+        "clarification": 0,
+        "rejected": 0,
+    }
+    for item in items:
+        summary["total"] += 1
+        status = item["status"]
+        if status == "VERIFIED":
+            summary["verified"] += 1
+        elif status in ("REVIEW", "VALIDATING"):
+            summary["inReview"] += 1
+        elif status == "STAGED":
+            summary["awaitingUpload"] += 1
+        elif status == "CLARIFY":
+            summary["clarification"] += 1
+        elif status == "REJECTED":
+            summary["rejected"] += 1
+    return summary
 
 
 def _doc_summary(row: dict | None) -> dict:
@@ -289,6 +326,24 @@ def _approval_summary(row: dict | None) -> dict:
     }
 
 
+def _approval_summary_from_items(items: list[dict]) -> dict:
+    summary = {"total": 0, "pending": 0, "approved": 0, "rejected": 0, "returned": 0}
+    for item in items:
+        status = item["status"]
+        if status == "SKIPPED":
+            continue
+        summary["total"] += 1
+        if status == "PENDING":
+            summary["pending"] += 1
+        elif status == "APPROVED":
+            summary["approved"] += 1
+        elif status == "REJECTED":
+            summary["rejected"] += 1
+        elif status == "RETURNED":
+            summary["returned"] += 1
+    return summary
+
+
 _APPROVAL_SUMMARY_SQL = """
 select
     count(*) filter (where status <> 'SKIPPED')::int as total,
@@ -342,7 +397,13 @@ class PostgresWorkflowRepository:
 
     def _ensure(self) -> None:
         with connect(self.dsn) as conn, conn.cursor() as cur:
-            for table in ("documents", "approvals", "hr_settings"):
+            for table in (
+                "documents",
+                "approvals",
+                "hr_settings",
+                "document_files",
+                "document_validation_runs",
+            ):
                 cur.execute("select to_regclass(%s) as reg", (f"public.{table}",))
                 if not cur.fetchone()["reg"]:
                     raise RuntimeError(f"{table} table missing - run python scripts\\db_init.py")
@@ -387,10 +448,38 @@ class PostgresWorkflowRepository:
             summary = _doc_summary(cur.fetchone())
         return {"items": items, "summary": summary}
 
+    def get_candidate_workspace(self, candidate_id: str) -> dict:
+        """Candidate-scoped documents + approvals used by the candidate portal."""
+        with connect(self.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                _SELECT_DOCS
+                + " where d.candidate_id = %s and d.is_latest = true and d.is_required "
+                + _DOC_ORDER,
+                (candidate_id,),
+            )
+            # AI validation scores are for HR review only — never exposed to the candidate portal.
+            documents = []
+            for row in cur.fetchall():
+                item = _doc_item(row)
+                item.pop("validation", None)
+                item.pop("agentConfidence", None)
+                documents.append(item)
+            cur.execute(
+                _SELECT_APPROVALS + " where a.candidate_id = %s " + _APPROVAL_ORDER,
+                (candidate_id,),
+            )
+            approvals = [_approval_item(row) for row in cur.fetchall()]
+        return {
+            "documents": documents,
+            "documentSummary": _doc_summary_from_items(documents),
+            "approvals": approvals,
+            "approvalSummary": _approval_summary_from_items(approvals),
+        }
+
     def update_document(
-        self, document_id: str, action: str, note: str | None = None, actor: str = "Ravi Menon"
+        self, document_id: str, action: str, note: str | None = None, actor: str = "Ravi"
     ) -> tuple[dict | None, tuple[str, int] | None]:
-        clean_actor = (actor or "").strip() or "Ravi Menon"
+        clean_actor = (actor or "").strip() or "Ravi"
         with connect(self.dsn) as conn, conn.cursor() as cur:
             cur.execute(
                 _SELECT_DOCS + " where d.id = %s and d.is_latest = true for update of d",
@@ -429,6 +518,266 @@ class PostgresWorkflowRepository:
             updated = _doc_item(cur.fetchone())
         return {"document": updated, "candidate": candidate}, None
 
+    def submit_candidate_document(
+        self,
+        document_id: str,
+        filename: str,
+        note: str | None = None,
+        actor: str = "Candidate",
+        file_bytes: bytes | None = None,
+        content_type: str | None = None,
+        storage: Any | None = None,
+    ) -> tuple[dict | None, tuple[str, int] | None]:
+        """Candidate upload/submission.
+
+        Stores the uploaded file (when bytes are supplied), runs the local
+        validation agent and moves STAGED / CLARIFY / REJECTED -> REVIEW with a
+        confidence summary for HR. Low-confidence submissions still go to REVIEW
+        (flagged for manual HR review) — the agent never verifies a document.
+        """
+        import hashlib
+
+        from psycopg.types.json import Jsonb
+
+        from src.adapters.storage.base import safe_filename
+        from src.agents.document_validation import ValidationInput, get_validation_agent
+
+        raw_filename = str(filename or "").strip()
+        if not raw_filename:
+            return None, ("A file name is required to submit a document.", 400)
+        clean_filename = safe_filename(raw_filename)[:255] or "file"
+        clean_note = str(note or "").strip()[:1000] or None
+        clean_actor = (actor or "").strip() or "Candidate"
+        clean_content_type = (str(content_type or "").strip()[:100] or None) if content_type else None
+        uploaded_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        has_file = file_bytes is not None and len(file_bytes) > 0
+
+        with connect(self.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                _SELECT_DOCS + " where d.id = %s and d.is_latest = true for update of d",
+                (document_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None, ("Document not found", 404)
+
+            allowed, error, http_status = candidate_document_submission(row["status"])
+            if not allowed:
+                return None, (error or "Document cannot be submitted", http_status)
+
+            cur.execute(
+                "select name, email, mobile, personal_info from candidates where id = %s",
+                (row["candidate_id"],),
+            )
+            cand = cur.fetchone() or {}
+            profile = cand.get("personal_info")
+            profile = profile if isinstance(profile, dict) else {}
+
+            duplicate_labels: dict[str, str] = {}
+            cur.execute(
+                """
+                select distinct on (df.sha256) df.sha256, d.doc_type
+                from document_files df
+                join documents d on d.id = df.document_id
+                where df.candidate_id = %s and df.document_id <> %s and df.sha256 is not null
+                order by df.sha256, df.uploaded_at desc
+                """,
+                (row["candidate_id"], document_id),
+            )
+            for dup in cur.fetchall():
+                duplicate_labels[dup["sha256"]] = doc_label(dup["doc_type"])
+
+            sha256: str | None = None
+            blob_key: str | None = None
+            file_size: int | None = None
+            stored_file_id: int | None = None
+            if has_file and file_bytes is not None:
+                file_size = len(file_bytes)
+                sha256 = hashlib.sha256(file_bytes).hexdigest()
+                if storage is None:
+                    from src.adapters.registry import get_storage
+
+                    storage = get_storage()
+                try:
+                    blob_key = storage.put(clean_filename, file_bytes)
+                except Exception as exc:  # noqa: BLE001 - surface a clean error to the API
+                    return None, (f"Could not store the uploaded file: {exc}", 500)
+                cur.execute(
+                    """
+                    insert into document_files
+                        (document_id, candidate_id, filename, content_type, size_bytes, sha256, blob_key)
+                    values (%s, %s, %s, %s, %s, %s, %s)
+                    returning id
+                    """,
+                    (
+                        document_id,
+                        row["candidate_id"],
+                        clean_filename,
+                        clean_content_type,
+                        file_size,
+                        sha256,
+                        blob_key,
+                    ),
+                )
+                stored_file_id = int(cur.fetchone()["id"])
+
+            agent = get_validation_agent()
+            result = agent.run(
+                ValidationInput(
+                    doc_type=row["doc_type"],
+                    doc_label=doc_label(row["doc_type"]),
+                    filename=clean_filename,
+                    file_bytes=file_bytes if has_file else None,
+                    content_type=clean_content_type,
+                    candidate_name=str(cand.get("name") or ""),
+                    candidate_email=str(cand.get("email") or ""),
+                    candidate_mobile=str(cand.get("mobile") or ""),
+                    candidate_profile=profile,
+                    candidate_note=clean_note,
+                    duplicate_labels=duplicate_labels,
+                )
+            )
+
+            cur.execute(
+                """
+                insert into document_validation_runs (
+                    document_id, candidate_id, agent_name, agent_version, mode,
+                    score, band, verdict, suggested_action, summary,
+                    file_name, content_type, size_bytes, sha256, blob_key,
+                    checks, details
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id, created_at
+                """,
+                (
+                    document_id,
+                    row["candidate_id"],
+                    result["agent"]["name"],
+                    result["agent"]["version"],
+                    result["agent"]["mode"],
+                    result["score"],
+                    result["band"],
+                    result["verdict"],
+                    result["suggestedAction"],
+                    result["summary"],
+                    clean_filename,
+                    clean_content_type,
+                    file_size,
+                    sha256,
+                    blob_key,
+                    Jsonb(result["checks"]),
+                    Jsonb(
+                        {
+                            "bandLabel": result["bandLabel"],
+                            "reasons": result["reasons"],
+                            "file": result["file"],
+                            "completedAt": result["completedAt"],
+                            "storedFileId": stored_file_id,
+                        }
+                    ),
+                ),
+            )
+            run_row = cur.fetchone() or {}
+            validation_summary = {
+                **result,
+                "runId": int(run_row["id"]) if run_row.get("id") is not None else None,
+                "completedAt": _iso(run_row.get("created_at")) or result["completedAt"],
+            }
+
+            upload_meta = {
+                "candidateUpload": {
+                    "filename": clean_filename,
+                    "note": clean_note,
+                    "submittedBy": clean_actor,
+                    "submittedAt": uploaded_at,
+                    "sizeBytes": file_size,
+                    "contentType": clean_content_type,
+                    "sha256": sha256,
+                },
+                "validation": validation_summary,
+            }
+            cur.execute(
+                """
+                update documents
+                set status = 'REVIEW',
+                    review_note = null,
+                    reviewed_by = null,
+                    reviewed_at = null,
+                    agent_confidence = %s,
+                    validation_summary = coalesce(validation_summary, '{}'::jsonb) || %s,
+                    updated_at = now()
+                where id = %s
+                """,
+                (round(result["score"] / 100, 4), Jsonb(upload_meta), document_id),
+            )
+            candidate = _recompute_candidate_state(cur, row["candidate_id"])
+            _audit(
+                cur,
+                actor=clean_actor,
+                action="DOCUMENT_CANDIDATE_SUBMIT",
+                object_type="document",
+                object_id=document_id,
+                candidate_id=row["candidate_id"],
+                before={"status": row["status"]},
+                after={
+                    "status": "REVIEW",
+                    "filename": clean_filename,
+                    "validation": {
+                        "runId": validation_summary["runId"],
+                        "score": result["score"],
+                        "band": result["band"],
+                        "verdict": result["verdict"],
+                    },
+                },
+            )
+            cur.execute(_SELECT_DOCS + " where d.id = %s", (document_id,))
+            updated = _doc_item(cur.fetchone())
+        return {
+            "document": updated,
+            "candidate": candidate,
+            "validation": validation_summary,
+        }, None
+
+    # ---------------------------------------------------------------- candidate profile
+    def update_candidate_profile(
+        self, candidate_id: str, payload: Any, actor: str | None = None
+    ) -> tuple[dict | None, list[str], int]:
+        """Validate and persist candidates.personal_info JSONB."""
+        from psycopg.types.json import Jsonb
+
+        normalized, errors = validate_profile(payload)
+        if errors or normalized is None:
+            return None, errors or ["Invalid profile payload"], 400
+
+        clean_id = str(candidate_id or "").strip()
+        if not clean_id:
+            return None, ["Candidate not found"], 404
+        clean_actor = (actor or clean_id).strip() or clean_id
+
+        with connect(self.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                "select id, personal_info from candidates where upper(id) = upper(%s) for update",
+                (clean_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None, ["Candidate not found"], 404
+            cur.execute(
+                "update candidates set personal_info = %s, updated_at = now() where id = %s",
+                (Jsonb(normalized), row["id"]),
+            )
+            _audit(
+                cur,
+                actor=clean_actor,
+                action="CANDIDATE_PROFILE_UPDATE",
+                object_type="candidate",
+                object_id=row["id"],
+                candidate_id=row["id"],
+                before={"status": (row["personal_info"] or {}).get("status") if isinstance(row["personal_info"], dict) else None},
+                after={"status": normalized["status"]},
+            )
+        return normalized, [], 200
+
     # ---------------------------------------------------------------- approvals
     def list_approvals(self, status: str = "ALL", search: str = "") -> dict:
         clauses: list[str] = []
@@ -464,9 +813,9 @@ class PostgresWorkflowRepository:
         }
 
     def update_approval(
-        self, approval_id: int, action: str, comment: str | None = None, actor: str = "Ravi Menon"
+        self, approval_id: int, action: str, comment: str | None = None, actor: str = "Ravi"
     ) -> tuple[dict | None, tuple[str, int] | None]:
-        clean_actor = (actor or "").strip() or "Ravi Menon"
+        clean_actor = (actor or "").strip() or "Ravi"
         clean_comment = str(comment or "").strip() or None
 
         with connect(self.dsn) as conn, conn.cursor() as cur:
@@ -567,9 +916,9 @@ class PostgresWorkflowRepository:
         return _settings_payload(row or {})
 
     def update_settings(
-        self, payload: dict, actor: str = "Ravi Menon"
+        self, payload: dict, actor: str = "Ravi"
     ) -> tuple[dict | None, list[str]]:
-        clean_actor = (actor or "").strip() or "Ravi Menon"
+        clean_actor = (actor or "").strip() or "Ravi"
         with connect(self.dsn) as conn, conn.cursor() as cur:
             cur.execute(_SETTINGS_SELECT)
             row = cur.fetchone()

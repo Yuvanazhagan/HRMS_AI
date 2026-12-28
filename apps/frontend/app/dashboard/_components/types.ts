@@ -70,6 +70,51 @@ export type DocumentStatus =
   | "SUPERSEDED"
   | "REJECTED";
 
+export type ValidationBand = "HIGH" | "MEDIUM" | "LOW";
+export type ValidationCheckStatus = "pass" | "warn" | "fail" | "skipped";
+
+export interface ValidationCheck {
+  id: string;
+  label: string;
+  status: ValidationCheckStatus | string;
+  weight: number;
+  message: string;
+}
+
+export interface ValidationAgentInfo {
+  name: string;
+  displayName?: string;
+  version: string;
+  mode?: string;
+}
+
+export interface ValidationFileInfo {
+  name?: string | null;
+  contentType?: string | null;
+  sizeBytes?: number | null;
+  sizeLabel?: string | null;
+  kind?: string | null;
+  format?: string | null;
+  pages?: number | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface DocumentValidationInfo {
+  runId?: number | null;
+  agent?: ValidationAgentInfo;
+  score: number;
+  band: ValidationBand | string;
+  bandLabel?: string;
+  verdict: string;
+  suggestedAction?: string;
+  summary?: string;
+  checks: ValidationCheck[];
+  reasons?: string[];
+  file?: ValidationFileInfo;
+  completedAt?: string;
+}
+
 export interface ReviewDocument {
   id: string;
   candidateId: string;
@@ -89,6 +134,10 @@ export interface ReviewDocument {
   reviewedBy: string | null;
   reviewedAt: string | null;
   agentConfidence: number | null;
+  fileName?: string | null;
+  uploadedAt?: string | null;
+  candidateNote?: string | null;
+  validation?: DocumentValidationInfo | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -23,7 +23,7 @@ create table if not exists hr_settings (
     id                    integer primary key default 1 check (id = 1),
     workspace_name        text not null default 'TECHSTAR AI',
     hr_team_name          text not null default 'HR Team',
-    hr_contact_name       text not null default 'Ravi Menon',
+    hr_contact_name       text not null default 'Ravi',
     hr_contact_email      text not null default 'hr@techstar.ai',
     timezone              text not null default 'Asia/Kolkata',
     default_location      text not null default 'Hyderabad',
@@ -57,7 +57,7 @@ select
     true,
     true,
     null,
-    case when d.status = 'VERIFIED' then 'Ravi Menon' else null end,
+    case when d.status = 'VERIFIED' then 'Ravi' else null end,
     case when d.status = 'VERIFIED' then now() - interval '8 hours' else null end,
     now() - interval '2 days',
     now() - interval '4 hours'
@@ -112,7 +112,7 @@ select
     case when c.id = 'TS-DEMO2345' then 'APPROVED' else null end,
     case when c.id = 'TS-DEMO2345' then 'Profile and documents look good.' else null end,
     case when c.id = 'TS-DEMO2345' then now() - interval '1 day' else null end,
-    case when c.id = 'TS-DEMO2345' then 'Ravi Menon' else null end
+    case when c.id = 'TS-DEMO2345' then 'Ravi' else null end
 from candidates c
 on conflict (candidate_id, level) do nothing;
 

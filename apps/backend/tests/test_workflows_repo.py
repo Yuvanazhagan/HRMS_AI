@@ -247,7 +247,7 @@ def test_settings_update_persists_and_validates():
         assert any("valid email" in e for e in errors)
         assert any("HH:MM" in e for e in errors)
     finally:
-        restored, errors = wf_repo.update_settings(original, actor="Ravi Menon")
+        restored, errors = wf_repo.update_settings(original, actor="Ravi")
         assert errors == [] and restored is not None
 
 

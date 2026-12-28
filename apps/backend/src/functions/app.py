@@ -18,6 +18,8 @@ default; set SMTP_* env vars for a real relay).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import sys
 from datetime import datetime, timezone
@@ -188,6 +190,61 @@ def dashboard_stats(req: func.HttpRequest) -> func.HttpResponse:
     return _json(repo.stats())
 
 
+# --------------------------------------------------------------------------- Candidate portal
+
+
+@app.route(route="candidates/{candidate_id}/workspace", methods=["GET"])
+def candidate_workspace(req: func.HttpRequest) -> func.HttpResponse:
+    candidate_id = (req.route_params.get("candidate_id") or "").strip()
+    if not candidate_id:
+        return _json({"error": "candidate_id is required"}, 400)
+    try:
+        candidate_repo = get_candidate_repo()
+        workflow_repo = get_workflow_repo()
+    except Exception as exc:  # noqa: BLE001
+        return _json({"error": f"backend unavailable: {exc}"}, 503)
+
+    try:
+        candidate = candidate_repo.get(candidate_id)
+        if candidate is None:
+            return _json({"error": "Candidate not found"}, 404)
+        workspace = workflow_repo.get_candidate_workspace(candidate["id"])
+        return _json({"candidate": candidate, **workspace})
+    except Exception as exc:  # noqa: BLE001
+        return _json({"error": f"could not load candidate workspace: {exc}"}, 500)
+
+
+@app.route(route="candidates/{candidate_id}/profile", methods=["PUT", "PATCH"])
+def candidate_profile(req: func.HttpRequest) -> func.HttpResponse:
+    candidate_id = (req.route_params.get("candidate_id") or "").strip()
+    if not candidate_id:
+        return _json({"error": "candidate_id is required"}, 400)
+    repo, error_response = _workspace_repo_or_error()
+    if error_response is not None:
+        return error_response
+
+    body, error_response = _json_body(req)
+    if error_response is not None:
+        return error_response
+
+    payload = body.get("profile") if isinstance(body.get("profile"), dict) else body
+    try:
+        result, errors, status_code = repo.update_candidate_profile(
+            candidate_id, payload, actor=str(body.get("actor") or candidate_id)
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _json({"error": f"could not save profile: {exc}"}, 500)
+
+    if errors or result is None:
+        return _json({"error": "; ".join(errors), "errors": errors}, status_code)
+
+    try:
+        candidate = get_candidate_repo().get(candidate_id)
+    except Exception:  # noqa: BLE001
+        candidate = None
+    return _json({"candidate": candidate, "profile": result})
+
+
 # --------------------------------------------------------------------------- Document Review
 
 
@@ -223,7 +280,7 @@ def document_item(req: func.HttpRequest) -> func.HttpResponse:
             document_id,
             action=str(body.get("action") or ""),
             note=body.get("note"),
-            actor=str(body.get("actor") or "Ravi Menon"),
+            actor=str(body.get("actor") or "Ravi"),
         )
     except Exception as exc:  # noqa: BLE001
         return _json({"error": f"could not update document: {exc}"}, 500)
@@ -231,6 +288,124 @@ def document_item(req: func.HttpRequest) -> func.HttpResponse:
     if error:
         return _json({"error": error[0]}, error[1])
     return _json(result)
+
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+ALLOWED_UPLOAD_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
+
+
+def _parse_document_submission(
+    req: func.HttpRequest,
+) -> tuple[dict | None, func.HttpResponse | None]:
+    """Accept multipart/form-data (preferred: real file) or legacy JSON.
+
+    JSON supports either ``{filename, note, actor}`` (metadata only) or
+    ``{filename, note, actor, fileBase64, contentType}``.
+    """
+    content_type = (req.headers.get("Content-Type") or "").lower()
+    filename = ""
+    note = None
+    actor = "Candidate"
+    file_bytes: bytes | None = None
+    declared_type: str | None = None
+
+    if "multipart/form-data" in content_type:
+        form = req.form
+        files = req.files
+        upload = files.get("file") if files else None
+        if upload is not None:
+            filename = str(upload.filename or "").strip()
+            declared_type = str(upload.content_type or upload.mimetype or "").strip() or None
+            try:
+                file_bytes = upload.stream.read()
+            except Exception as exc:  # noqa: BLE001 - malformed upload
+                return None, _json({"error": f"could not read uploaded file: {exc}"}, 400)
+        if not filename:
+            filename = str(form.get("filename") or "").strip()
+        note = form.get("note")
+        actor = str(form.get("actor") or "Candidate")
+    else:
+        body, error_response = _json_body(req)
+        if error_response is not None:
+            return None, error_response
+        filename = str(body.get("filename") or "").strip()
+        note = body.get("note")
+        actor = str(body.get("actor") or "Candidate")
+        declared_type = str(body.get("contentType") or "").strip() or None
+        encoded = body.get("fileBase64")
+        if encoded is not None:
+            if not isinstance(encoded, str):
+                return None, _json({"error": "fileBase64 must be a base64 string"}, 400)
+            try:
+                file_bytes = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error):
+                return None, _json({"error": "fileBase64 is not valid base64"}, 400)
+
+    if not filename:
+        return None, _json({"error": "filename is required"}, 400)
+    if file_bytes is not None:
+        if len(file_bytes) == 0:
+            return None, _json({"error": "The selected file is empty."}, 400)
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            return None, _json({"error": "File is too large. Maximum size is 10 MB."}, 413)
+        lower_name = filename.lower()
+        if not lower_name.endswith(ALLOWED_UPLOAD_EXTENSIONS):
+            return None, _json({"error": "Only PDF, JPG or PNG files are accepted."}, 400)
+
+    return {
+        "filename": filename,
+        "note": note,
+        "actor": actor,
+        "file_bytes": file_bytes,
+        "content_type": declared_type,
+    }, None
+
+
+@app.route(route="documents/{document_id}/submit", methods=["POST"])
+def document_submit(req: func.HttpRequest) -> func.HttpResponse:
+    """Candidate document upload/submission.
+
+    Stores the uploaded file, runs the local validation agent and moves
+    STAGED/CLARIFY/REJECTED -> REVIEW with a confidence summary for HR.
+    """
+    repo, error_response = _workspace_repo_or_error()
+    if error_response is not None:
+        return error_response
+
+    document_id = (req.route_params.get("document_id") or "").strip()
+    if not document_id:
+        return _json({"error": "document_id is required"}, 400)
+
+    payload, error_response = _parse_document_submission(req)
+    if error_response is not None:
+        return error_response
+
+    try:
+        result, error = repo.submit_candidate_document(
+            document_id,
+            filename=payload["filename"],
+            note=payload["note"],
+            actor=payload["actor"],
+            file_bytes=payload["file_bytes"],
+            content_type=payload["content_type"],
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _json({"error": f"could not submit document: {exc}"}, 500)
+
+    if error:
+        return _json({"error": error[0]}, error[1])
+
+    # AI confidence details are for HR review only — never echo them to the candidate.
+    public_result = dict(result or {})
+    public_result.pop("validation", None)
+    document = public_result.get("document")
+    if isinstance(document, dict):
+        public_result["document"] = {
+            key: value
+            for key, value in document.items()
+            if key not in ("validation", "agentConfidence")
+        }
+    return _json(public_result)
 
 
 # --------------------------------------------------------------------------- Approvals
@@ -270,7 +445,7 @@ def approval_item(req: func.HttpRequest) -> func.HttpResponse:
             approval_id,
             action=str(body.get("action") or ""),
             comment=body.get("comment"),
-            actor=str(body.get("actor") or "Ravi Menon"),
+            actor=str(body.get("actor") or "Ravi"),
         )
     except Exception as exc:  # noqa: BLE001
         return _json({"error": f"could not update approval: {exc}"}, 500)
@@ -306,7 +481,7 @@ def settings_resource(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
         result, errors = repo.update_settings(
-            body, actor=str(body.get("actor") or "Ravi Menon")
+            body, actor=str(body.get("actor") or "Ravi")
         )
     except Exception as exc:  # noqa: BLE001
         return _json({"error": f"could not save settings: {exc}"}, 500)

@@ -181,9 +181,9 @@ export function Topbar({
                 setUserMenuOpen((open) => !open);
               }}
             >
-              <span className="hr-avatar">RM</span>
+              <span className="hr-avatar">R</span>
               <span className="hr-user-meta">
-                <strong>Ravi Menon</strong>
+                <strong>Ravi</strong>
                 <small>HR Team</small>
               </span>
               <Icon name="chevron-down" size={16} />
@@ -194,7 +194,7 @@ export function Topbar({
                 <div className="hr-pop-user">
                   <span className="hr-avatar hr-avatar-lg">RM</span>
                   <div>
-                    <strong>Ravi Menon</strong>
+                    <strong>Ravi</strong>
                     <small>HR Team · Administrator</small>
                   </div>
                 </div>

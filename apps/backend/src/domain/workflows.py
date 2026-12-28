@@ -108,6 +108,18 @@ def stored_document_note(new_status: str, note: str | None) -> str | None:
     return clean if new_status in {"CLARIFY", "REJECTED"} else None
 
 
+def candidate_document_submission(current_status: str) -> tuple[bool, str | None, int]:
+    """Return ``(allowed, error, http_status)`` for a candidate document upload."""
+    current = str(current_status or "").strip().upper()
+    if current in {"STAGED", "CLARIFY", "REJECTED"}:
+        return True, None, 200
+    if current in {"REVIEW", "VALIDATING"}:
+        return False, "This document is already with HR for review.", 409
+    if current == "VERIFIED":
+        return False, "This document is already verified.", 409
+    return False, f"Cannot submit a document that is currently {current}.", 409
+
+
 # --------------------------------------------------------------------------- approvals
 
 APPROVAL_PLAN: tuple[dict[str, Any], ...] = (
@@ -203,7 +215,7 @@ def derive_workflow_state(docs: dict[str, int], approvals: dict[str, int]) -> tu
 SETTINGS_DEFAULTS: dict[str, Any] = {
     "workspaceName": "TechStar Preboarding",
     "hrTeamName": "HR Team",
-    "hrContactName": "Ravi Menon",
+    "hrContactName": "Ravi",
     "hrContactEmail": "hr@techstar.ai",
     "timezone": "Asia/Kolkata",
     "defaultLocation": "Hyderabad",

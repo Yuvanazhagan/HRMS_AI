@@ -5,7 +5,9 @@ import { Icon, type IconName } from "../../_components/Icon";
 import { CandidateDocumentsModal } from "./CandidateDocumentsModal";
 import { DocumentReviewModal } from "./DocumentReviewModal";
 import {
+  getAgentConfidenceDisplay,
   getDocumentStatusDisplay,
+  isLowConfidenceDoc,
   matchesDocumentTab,
   summarizeDocuments,
 } from "./utils";
@@ -85,6 +87,12 @@ function matchesCandidateGroup(group: CandidateDocumentGroup, query: string): bo
       getDocumentStatusDisplay(doc.status).label,
       doc.reviewedBy ?? "",
       doc.reviewNote ?? "",
+      doc.agentConfidence !== null && doc.agentConfidence !== undefined
+        ? getAgentConfidenceDisplay(doc.agentConfidence).label
+        : "",
+      doc.validation ? `${doc.validation.score} ${doc.validation.band}` : "",
+      doc.validation?.summary ?? "",
+      ...(doc.validation?.reasons ?? []),
     ]
       .join(" ")
       .toLowerCase()
@@ -141,6 +149,7 @@ export function DocumentReview({
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DocumentReviewTab>("ALL");
+  const [lowOnly, setLowOnly] = useState(false);
   const [selected, setSelected] = useState<ReviewDocument | null>(null);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -205,10 +214,16 @@ export function DocumentReview({
     () =>
       searchFilteredGroups.filter(
         (group) =>
-          activeTab === "ALL" ||
-          group.docs.some((doc) => matchesDocumentTab(doc.status, activeTab)),
+          (activeTab === "ALL" ||
+            group.docs.some((doc) => matchesDocumentTab(doc.status, activeTab))) &&
+          (!lowOnly || group.docs.some(isLowConfidenceDoc)),
       ),
-    [searchFilteredGroups, activeTab],
+    [searchFilteredGroups, activeTab, lowOnly],
+  );
+
+  const lowConfidenceCount = useMemo(
+    () => docs.filter(isLowConfidenceDoc).length,
+    [docs],
   );
 
   const selectedGroup = useMemo(
@@ -264,6 +279,7 @@ export function DocumentReview({
 
   const clearFilters = () => {
     setActiveTab("ALL");
+    setLowOnly(false);
     onClearSearch();
   };
 
@@ -381,17 +397,30 @@ export function DocumentReview({
                   </button>
                 ))}
               </div>
-              <span className="hr-result-count">
-                Showing <strong>{filteredGroups.length}</strong> of{" "}
-                <strong>{candidateGroups.length}</strong> candidate
-                {candidateGroups.length === 1 ? "" : "s"}
-                {docs.length > 0 && (
-                  <>
-                    {" "}
-                    · {docs.length} document{docs.length === 1 ? "" : "s"}
-                  </>
-                )}
-              </span>
+              <div className="hr-docs-toolbar-meta">
+                <button
+                  type="button"
+                  className={`hr-ai-filter${lowOnly ? " is-active" : ""}`}
+                  aria-pressed={lowOnly}
+                  onClick={() => setLowOnly((active) => !active)}
+                  title="Show only candidates with a low-confidence document from the local validation agent"
+                >
+                  <Icon name="bot" size={14} />
+                  Low confidence
+                  <span className="hr-ai-filter-count">{lowConfidenceCount}</span>
+                </button>
+                <span className="hr-result-count">
+                  Showing <strong>{filteredGroups.length}</strong> of{" "}
+                  <strong>{candidateGroups.length}</strong> candidate
+                  {candidateGroups.length === 1 ? "" : "s"}
+                  {docs.length > 0 && (
+                    <>
+                      {" "}
+                      · {docs.length} document{docs.length === 1 ? "" : "s"}
+                    </>
+                  )}
+                </span>
+              </div>
             </div>
 
             {filteredGroups.length === 0 ? (
@@ -402,14 +431,18 @@ export function DocumentReview({
                 <strong>
                   {docs.length === 0
                     ? "No documents in the review queue yet"
-                    : "No candidates match your filters"}
+                    : lowOnly && searchFilteredGroups.length > 0
+                      ? "No low-confidence candidates in this view"
+                      : "No candidates match your filters"}
                 </strong>
                 <p>
                   {docs.length === 0
                     ? "Create a candidate to generate their preboarding document checklist automatically."
-                    : trimmedSearch
-                      ? `Nothing matched “${trimmedSearch}” in this tab. Try another status or clear the search.`
-                      : "Try another status tab to see the rest of the review queue."}
+                    : lowOnly && searchFilteredGroups.length > 0
+                      ? "No documents in this status tab are rated Low confidence by the AI pre-check. Untick Low confidence to see every candidate again."
+                      : trimmedSearch
+                        ? `Nothing matched “${trimmedSearch}” in this tab. Try another status or clear the search.`
+                        : "Try another status tab to see the rest of the review queue."}
                 </p>
                 {docs.length === 0 ? (
                   <button
@@ -459,6 +492,7 @@ export function DocumentReview({
                         const allVerified =
                           groupSummary.total > 0 &&
                           groupSummary.verified === groupSummary.total;
+                        const lowConfidenceDocs = group.docs.filter(isLowConfidenceDoc).length;
 
                         return (
                           <tr key={group.candidateId}>
@@ -515,6 +549,14 @@ export function DocumentReview({
                                 {allVerified && (
                                   <span className="hr-pill hr-pill-approved">All verified</span>
                                 )}
+                                {lowConfidenceDocs > 0 && (
+                                  <span
+                                    className="hr-pill hr-pill-rejected"
+                                    title="AI pre-check flagged low confidence — review these documents closely"
+                                  >
+                                    {lowConfidenceDocs} low confidence
+                                  </span>
+                                )}
                                 {groupSummary.inReview === 0 &&
                                   groupSummary.awaitingUpload === 0 &&
                                   attention === 0 &&
@@ -549,8 +591,8 @@ export function DocumentReview({
                     {docs.length === 1 ? "" : "s"}
                   </span>
                   <span className="hr-table-hint">
-                    <Icon name="file-search" size={13} />
-                    Click a candidate name to open their documents and review each one.
+                    <Icon name="bot" size={13} />
+                    AI confidence is advisory — open a candidate to review documents; HR/TA decides.
                   </span>
                 </div>
               </>
@@ -572,7 +614,7 @@ export function DocumentReview({
 
       {selected && (
         <DocumentReviewModal
-          key={`${selected.id}-${selected.status}-${selected.updatedAt}`}
+          key={`${selected.id}-${selected.status}-${selected.updatedAt}-${selected.validation?.runId ?? "none"}`}
           doc={selected}
           onClose={() => setSelected(null)}
           onUpdated={handleUpdated}

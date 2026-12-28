@@ -138,7 +138,7 @@ on conflict (id) do nothing;
 -- Seed workflow data for the demo candidate (documents + three-level approval flow)
 insert into documents (id, candidate_id, doc_type, version, status, is_latest, is_required, reviewed_by, reviewed_at, created_at, updated_at)
 select md5('TS-DEMO2345:' || d.doc_type || ':v1'), 'TS-DEMO2345', d.doc_type, 1, d.status, true, true,
-       case when d.status = 'VERIFIED' then 'Ravi Menon' else null end,
+       case when d.status = 'VERIFIED' then 'Ravi' else null end,
        case when d.status = 'VERIFIED' then now() - interval '8 hours' else null end,
        now() - interval '2 days', now() - interval '4 hours'
 from (
@@ -154,7 +154,7 @@ from (
 on conflict (candidate_id, doc_type, version) do nothing;
 
 insert into approvals (candidate_id, level, level_name, owner_role, rule_reason, opened_at, due_at, status, decision, comment, decided_at, decided_by)
-values ('TS-DEMO2345', 1, 'Hiring Manager', 'hiring_manager', 'Default approval matrix - level 1', now() - interval '2 days', now() + interval '1 day', 'APPROVED', 'APPROVED', 'Profile and documents look good.', now() - interval '1 day', 'Ravi Menon')
+values ('TS-DEMO2345', 1, 'Hiring Manager', 'hiring_manager', 'Default approval matrix - level 1', now() - interval '2 days', now() + interval '1 day', 'APPROVED', 'APPROVED', 'Profile and documents look good.', now() - interval '1 day', 'Ravi')
 on conflict (candidate_id, level) do nothing;
 
 insert into approvals (candidate_id, level, level_name, owner_role, rule_reason, opened_at, due_at, status)

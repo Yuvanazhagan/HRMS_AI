@@ -7,6 +7,7 @@ import type {
   DateRange,
   DocumentReviewTab,
   DocumentSummary,
+  DocumentValidationInfo,
   ReviewDocument,
 } from "./types";
 
@@ -409,4 +410,53 @@ export function buildActivities(
         candidateId: candidate.id,
       };
     });
+}
+
+/* ------------------------------------------------------------------ AI validation */
+
+export function getValidationTone(
+  band?: string | null,
+): "approved" | "pending" | "rejected" | "neutral" {
+  if (band === "HIGH") return "approved";
+  if (band === "MEDIUM") return "pending";
+  if (band === "LOW") return "rejected";
+  return "neutral";
+}
+
+export function getValidationBandLabel(validation?: DocumentValidationInfo | null): string {
+  if (!validation) return "";
+  if (validation.bandLabel) return validation.bandLabel;
+  if (validation.band === "HIGH") return "High";
+  if (validation.band === "MEDIUM") return "Medium";
+  if (validation.band === "LOW") return "Low";
+  return validation.band || "";
+}
+
+export function getValidationActionLabel(validation?: DocumentValidationInfo | null): string {
+  switch (validation?.suggestedAction) {
+    case "VERIFY":
+      return "AI suggests verifying";
+    case "MANUAL_REVIEW":
+      return "AI suggests manual review";
+    case "REQUEST_CLARIFICATION":
+      return "AI suggests clarification / re-upload";
+    default:
+      return "AI pre-check complete";
+  }
+}
+
+/** 0..1 confidence from the stored agent_confidence column, falling back to validation details. */
+export function getDocumentAgentConfidence(doc: ReviewDocument): number | null {
+  if (typeof doc.agentConfidence === "number" && !Number.isNaN(doc.agentConfidence)) {
+    return doc.agentConfidence;
+  }
+  if (doc.validation && typeof doc.validation.score === "number") {
+    return doc.validation.score / 100;
+  }
+  return null;
+}
+
+export function isLowConfidenceDoc(doc: ReviewDocument): boolean {
+  const value = getDocumentAgentConfidence(doc);
+  return value !== null && value < 0.6;
 }

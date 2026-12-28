@@ -6,7 +6,11 @@ import {
   formatDateTime,
   formatShortDate,
   getAgentConfidenceDisplay,
+  getDocumentAgentConfidence,
   getDocumentStatusDisplay,
+  getValidationActionLabel,
+  getValidationBandLabel,
+  getValidationTone,
 } from "./utils";
 import type {
   DocumentAction,
@@ -80,7 +84,7 @@ export function DocumentReviewModal({
   const [pendingAction, setPendingAction] = useState<DocumentAction | null>(null);
 
   const status = getDocumentStatusDisplay(doc.status);
-  const confidence = getAgentConfidenceDisplay(doc.agentConfidence);
+  const confidence = getAgentConfidenceDisplay(getDocumentAgentConfidence(doc));
   const actions = actionsForStatus(doc.status);
 
   useEffect(() => {
@@ -113,7 +117,7 @@ export function DocumentReviewModal({
         body: JSON.stringify({
           action: config.action,
           note: cleanNote || undefined,
-          actor: "Ravi Menon",
+          actor: "Ravi",
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -200,6 +204,121 @@ export function DocumentReviewModal({
               <p>{doc.reviewNote}</p>
             </div>
           </div>
+        )}
+
+        {doc.fileName && (
+          <div className="hr-note-callout hr-upload-callout" role="note">
+            <Icon name="file-up" size={16} />
+            <div>
+              <strong>Candidate upload</strong>
+              <p>
+                {doc.fileName}
+                {doc.uploadedAt ? ` · submitted ${formatDateTime(doc.uploadedAt)}` : ""}
+              </p>
+              {doc.candidateNote && <p>Candidate note: {doc.candidateNote}</p>}
+            </div>
+          </div>
+        )}
+
+        {doc.validation ? (
+          <section
+            className={`hr-ai-card tone-${getValidationTone(doc.validation.band)}`}
+            aria-label="AI pre-check"
+          >
+            <div className="hr-ai-card-head">
+              <span className="hr-ai-card-icon">
+                <Icon name="bot" size={18} />
+              </span>
+              <div className="hr-ai-card-title">
+                <strong>AI Pre-Check</strong>
+                <span>
+                  {doc.validation.agent?.displayName ||
+                    doc.validation.agent?.name ||
+                    "Local Validation Agent"}{" "}
+                  · v{doc.validation.agent?.version || "1.0.0"} · Local rules (no external AI)
+                </span>
+              </div>
+              <div className={`hr-ai-score tone-${getValidationTone(doc.validation.band)}`}>
+                <strong>{doc.validation.score}%</strong>
+                <small>{getValidationBandLabel(doc.validation)} confidence</small>
+              </div>
+            </div>
+
+            <div className="hr-ai-meter" aria-hidden="true">
+              <span style={{ width: `${doc.validation.score}%` }} />
+            </div>
+
+            <div className="hr-ai-meta-row">
+              <span className="hr-ai-suggest">
+                <Icon name="sparkles" size={14} />
+                {getValidationActionLabel(doc.validation)}
+              </span>
+              {doc.validation.completedAt && (
+                <span className="hr-ai-time">
+                  Checked {formatDateTime(doc.validation.completedAt)}
+                </span>
+              )}
+            </div>
+
+            {doc.validation.summary && (
+              <p className="hr-ai-summary">{doc.validation.summary}</p>
+            )}
+
+            {doc.validation.checks.length > 0 && (
+              <ul className="hr-ai-checks">
+                {doc.validation.checks.map((check) => {
+                  const checkTone =
+                    check.status === "pass"
+                      ? "approved"
+                      : check.status === "warn"
+                        ? "pending"
+                        : check.status === "fail"
+                          ? "rejected"
+                          : "neutral";
+                  const checkIcon =
+                    check.status === "pass"
+                      ? "circle-check"
+                      : check.status === "warn"
+                        ? "circle-alert"
+                        : check.status === "fail"
+                          ? "x"
+                          : "info";
+                  const checkLabel =
+                    check.status === "pass"
+                      ? "Pass"
+                      : check.status === "warn"
+                        ? "Check"
+                        : check.status === "fail"
+                          ? "Fail"
+                          : "Skipped";
+                  return (
+                    <li key={check.id} className={`is-${check.status}`}>
+                      <span className={`hr-ai-check-icon tone-${checkTone}`}>
+                        <Icon name={checkIcon} size={14} />
+                      </span>
+                      <div className="hr-ai-check-body">
+                        <strong>{check.label}</strong>
+                        <p>{check.message}</p>
+                      </div>
+                      <span className={`hr-pill hr-pill-${checkTone}`}>{checkLabel}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <p className="hr-ai-disclaimer">
+              <Icon name="shield-check" size={14} />
+              AI pre-check is advisory only — HR/TA makes the final decision.
+            </p>
+          </section>
+        ) : (
+          doc.status !== "STAGED" && (
+            <p className="hr-ai-missing">
+              <Icon name="bot" size={14} />
+              No AI pre-check is available for this submission.
+            </p>
+          )
         )}
 
         <div className="hr-modal-grid">
