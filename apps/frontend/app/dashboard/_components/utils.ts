@@ -2,8 +2,10 @@ import type {
   ActivityItem,
   ApprovalItem,
   ApprovalSummary,
+  ApprovalTab,
   Candidate,
   DateRange,
+  DocumentReviewTab,
   DocumentSummary,
   ReviewDocument,
 } from "./types";
@@ -241,6 +243,23 @@ export function getDocumentStatusDisplay(status: string): WorkflowStatusDisplay 
   }
 }
 
+export function matchesDocumentTab(status: string, tab: DocumentReviewTab): boolean {
+  switch (tab) {
+    case "IN_REVIEW":
+      return status === "REVIEW" || status === "VALIDATING";
+    case "STAGED":
+      return status === "STAGED";
+    case "CLARIFY":
+      return status === "CLARIFY";
+    case "REJECTED":
+      return status === "REJECTED";
+    case "VERIFIED":
+      return status === "VERIFIED";
+    default:
+      return true;
+  }
+}
+
 export function getApprovalStatusDisplay(status: string): WorkflowStatusDisplay {
   switch (status) {
     case "PENDING":
@@ -271,6 +290,27 @@ export function summarizeDocuments(items: ReviewDocument[]): DocumentSummary {
     },
     { total: 0, verified: 0, inReview: 0, awaitingUpload: 0, clarification: 0, rejected: 0 },
   );
+}
+
+export function getAgentConfidenceDisplay(
+  value: number | null | undefined,
+): WorkflowStatusDisplay {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return { label: "Awaiting Agent Validation", tone: "neutral" };
+  }
+  const percent = Math.round(value * 100);
+  if (percent >= 85) {
+    return { label: `Agent confidence ${percent}%`, tone: "approved" };
+  }
+  if (percent >= 60) {
+    return { label: `Agent confidence ${percent}%`, tone: "pending" };
+  }
+  return { label: `Agent confidence ${percent}%`, tone: "rejected" };
+}
+
+export function matchesApprovalTab(status: string, tab: ApprovalTab): boolean {
+  if (tab === "ALL") return true;
+  return status === tab;
 }
 
 export function summarizeApprovals(items: ApprovalItem[]): ApprovalSummary {

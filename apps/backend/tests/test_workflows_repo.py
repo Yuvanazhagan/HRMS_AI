@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from psycopg.errors import CheckViolation
 
 from src.adapters.candidates_repo import PostgresCandidateRepository
 from src.adapters.workflows_repo import PostgresWorkflowRepository
@@ -57,6 +58,7 @@ def test_new_candidate_gets_documents_and_first_approval():
         docs = wf_repo.list_documents(search=payload["email"])
         assert len(docs["items"]) == 7
         assert all(d["status"] == "STAGED" for d in docs["items"])
+        assert all(d["agentConfidence"] is None for d in docs["items"])
 
         approvals = wf_repo.list_approvals(search=payload["email"])
         assert len(approvals["items"]) == 1
@@ -97,25 +99,44 @@ def test_document_and_approval_flow_persists_and_completes_candidate():
         assert candidate["status"] == "In Progress" and candidate["stage"] == "Approval Workflow"
         assert candidate["documentsVerified"] == 7 and candidate["documentsTotal"] == 7
 
-        # Level 1 approval activates level 2.
-        approvals = wf_repo.list_approvals(search=payload["email"])["items"]
-        assert len(approvals) == 1
-        lvl1 = approvals[0]
+        # Level 1 approval activates level 2 (Business Head).
+        approvals = wf_repo.list_approvals(search=payload["email"])
+        assert [step["levelName"] for step in approvals["plan"]] == [
+            "Hiring Manager",
+            "Business Head",
+            "Vice President",
+        ]
+        assert len(approvals["items"]) == 1
+        lvl1 = approvals["items"][0]
         result, error = wf_repo.update_approval(lvl1["id"], "APPROVE", "Looks good", actor=actor)
         assert error is None
         assert result["approval"]["status"] == "APPROVED"
         assert result["nextApproval"]["level"] == 2 and result["nextApproval"]["status"] == "PENDING"
+        assert result["nextApproval"]["levelName"] == "Business Head"
         assert result["candidate"]["status"] == "In Progress"
 
-        # Level 2 approval completes the candidate.
-        result, error = wf_repo.update_approval(result["nextApproval"]["id"], "APPROVE", "HR cleared", actor=actor)
+        # Level 2 approval activates level 3 (Vice President).
+        result, error = wf_repo.update_approval(
+            result["nextApproval"]["id"], "APPROVE", "Business signs off", actor=actor
+        )
         assert error is None
+        assert result["approval"]["status"] == "APPROVED"
+        assert result["nextApproval"]["level"] == 3 and result["nextApproval"]["status"] == "PENDING"
+        assert result["nextApproval"]["levelName"] == "Vice President"
+        assert result["candidate"]["status"] == "In Progress"
+
+        # Final approval completes the candidate.
+        result, error = wf_repo.update_approval(
+            result["nextApproval"]["id"], "APPROVE", "VP cleared", actor=actor
+        )
+        assert error is None
+        assert result["nextApproval"] is None
         assert result["candidate"]["status"] == "Completed"
         assert result["candidate"]["stage"] == "Ready to Join"
 
         candidate = cand_repo.get(cid)
         assert candidate["status"] == "Completed"
-        assert candidate["approvalsApproved"] == 2 and candidate["approvalsTotal"] == 2
+        assert candidate["approvalsApproved"] == 3 and candidate["approvalsTotal"] == 3
 
         # Approved steps cannot be decided again or reopened here.
         again, error = wf_repo.update_approval(lvl1["id"], "APPROVE", actor=actor)
@@ -140,6 +161,39 @@ def test_document_and_approval_flow_persists_and_completes_candidate():
         final, error = wf_repo.update_document(pan_now["id"], "VERIFY", actor=actor)
         assert error is None and final["document"]["status"] == "VERIFIED"
         assert final["candidate"]["status"] == "Completed"
+    finally:
+        _delete_candidate(cand_repo.dsn, cid)
+
+
+def test_document_agent_confidence_roundtrip():
+    cand_repo, wf_repo = _repo_pair()
+    payload = _payload()
+    created = cand_repo.create(payload)
+    cid = created["id"]
+    try:
+        docs = wf_repo.list_documents(search=payload["email"])["items"]
+        pan = next(d for d in docs if d["docType"] == "pan_card")
+        assert pan["agentConfidence"] is None
+
+        with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                "update documents set agent_confidence = %s where id = %s",
+                (0.92, pan["id"]),
+            )
+
+        reread = next(
+            d
+            for d in wf_repo.list_documents(search=payload["email"])["items"]
+            if d["id"] == pan["id"]
+        )
+        assert reread["agentConfidence"] == pytest.approx(0.92, abs=1e-4)
+
+        with pytest.raises(CheckViolation):
+            with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
+                cur.execute(
+                    "update documents set agent_confidence = %s where id = %s",
+                    (1.5, pan["id"]),
+                )
     finally:
         _delete_candidate(cand_repo.dsn, cid)
 

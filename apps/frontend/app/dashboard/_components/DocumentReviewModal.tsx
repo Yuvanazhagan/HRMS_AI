@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../../_components/Icon";
 import {
   formatDateTime,
   formatShortDate,
+  getAgentConfidenceDisplay,
   getDocumentStatusDisplay,
 } from "./utils";
 import type {
@@ -79,6 +80,7 @@ export function DocumentReviewModal({
   const [pendingAction, setPendingAction] = useState<DocumentAction | null>(null);
 
   const status = getDocumentStatusDisplay(doc.status);
+  const confidence = getAgentConfidenceDisplay(doc.agentConfidence);
   const actions = actionsForStatus(doc.status);
 
   useEffect(() => {
@@ -174,7 +176,15 @@ export function DocumentReviewModal({
         </div>
 
         <div className="hr-modal-status-row">
-          <span className={`hr-pill hr-pill-${status.tone}`}>{status.label}</span>
+          <span className="hr-pill-stack">
+            <span className={`hr-pill hr-pill-${status.tone}`}>{status.label}</span>
+            <span
+              className={`hr-pill hr-pill-${confidence.tone}`}
+              title="AI agent confidence score"
+            >
+              {confidence.label}
+            </span>
+          </span>
           <span className="hr-modal-status-meta">
             {doc.reviewedBy && doc.reviewedAt
               ? `Last action by ${doc.reviewedBy} · ${formatDateTime(doc.reviewedAt)}`

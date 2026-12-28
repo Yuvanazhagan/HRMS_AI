@@ -51,12 +51,12 @@ select
       "approval_matrix": {
         "default_levels": [
           {"level": 1, "name": "Hiring Manager", "owner_role": "hiring_manager", "condition": "always"},
-          {"level": 2, "name": "Business / Finance", "owner_role": "finance", "condition": "margin_pct < 20 or offered_ctc >= 1500000"},
-          {"level": 3, "name": "HR", "owner_role": "hr", "condition": "always"}
+          {"level": 2, "name": "Business Head", "owner_role": "business_head", "condition": "always"},
+          {"level": 3, "name": "Vice President", "owner_role": "vice_president", "condition": "always"}
         ],
         "rules": [
-          {"when": "margin_pct < 10", "add_levels": ["finance_head"], "code": "LOW_MARGIN_ESCALATION"},
-          {"when": "hiring_type = internal", "skip_levels": ["finance"], "code": "INTERNAL_FAST_TRACK"}
+          {"when": "margin_pct < 10", "add_levels": ["vice_president"], "code": "LOW_MARGIN_ESCALATION"},
+          {"when": "hiring_type = internal", "skip_levels": ["business_head"], "code": "INTERNAL_FAST_TRACK"}
         ],
         "rejection_path": "return_to_fitment"
       },
@@ -135,7 +135,7 @@ insert into candidates (id, name, mobile, email, client, client_id, client_type,
 values ('TS-DEMO2345', 'Priya Raghavan', '9876543210', 'priya@example.com', 'Client A', 'client-a', 'customer', 'Client', 'Data Analyst', 'Hyderabad', 'Candidate Created', 'Draft', 'STANDARD', 'AUTO_STANDARD', 1)
 on conflict (id) do nothing;
 
--- Seed workflow data for the demo candidate (documents + two-level approval flow)
+-- Seed workflow data for the demo candidate (documents + three-level approval flow)
 insert into documents (id, candidate_id, doc_type, version, status, is_latest, is_required, reviewed_by, reviewed_at, created_at, updated_at)
 select md5('TS-DEMO2345:' || d.doc_type || ':v1'), 'TS-DEMO2345', d.doc_type, 1, d.status, true, true,
        case when d.status = 'VERIFIED' then 'Ravi Menon' else null end,
@@ -158,7 +158,7 @@ values ('TS-DEMO2345', 1, 'Hiring Manager', 'hiring_manager', 'Default approval 
 on conflict (candidate_id, level) do nothing;
 
 insert into approvals (candidate_id, level, level_name, owner_role, rule_reason, opened_at, due_at, status)
-values ('TS-DEMO2345', 2, 'HR', 'hr', 'Default approval matrix - level 2', now() - interval '1 day', now() + interval '1 day', 'PENDING')
+values ('TS-DEMO2345', 2, 'Business Head', 'business_head', 'Default approval matrix - level 2', now() - interval '1 day', now() + interval '1 day', 'PENDING')
 on conflict (candidate_id, level) do nothing;
 
 update candidates

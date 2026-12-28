@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon, type IconName } from "../../_components/Icon";
+import { CandidateDocumentsModal } from "./CandidateDocumentsModal";
 import { DocumentReviewModal } from "./DocumentReviewModal";
 import {
-  formatShortDate,
   getDocumentStatusDisplay,
+  matchesDocumentTab,
   summarizeDocuments,
 } from "./utils";
 import type {
-  DocumentsResponse,
+  CandidateDocumentGroup,
+  DocumentReviewTab,
   DocumentSummary,
+  DocumentsResponse,
   ReviewDocument,
   TabId,
 } from "./types";
@@ -21,8 +24,6 @@ interface DocumentReviewProps {
   onChanged: () => void;
   onNavigate: (tab: TabId) => void;
 }
-
-type DocTab = "ALL" | "IN_REVIEW" | "STAGED" | "CLARIFY" | "REJECTED" | "VERIFIED";
 
 interface DocKpi {
   label: string;
@@ -58,43 +59,75 @@ function loadErrorMessage(error: unknown): string {
   return `Could not load documents: ${message}`;
 }
 
-function matchesDocument(doc: ReviewDocument, query: string): boolean {
+function matchesCandidateGroup(group: CandidateDocumentGroup, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [
-    doc.docLabel,
-    doc.docType,
-    doc.candidateName,
-    doc.candidateId,
-    doc.candidateEmail,
-    doc.candidatePosition,
-    doc.candidateClient,
-    doc.candidateHiringType,
-    doc.status,
-    getDocumentStatusDisplay(doc.status).label,
-    doc.reviewedBy ?? "",
-    doc.reviewNote ?? "",
+
+  const candidateText = [
+    group.candidateName,
+    group.candidateId,
+    group.candidateEmail,
+    group.candidatePosition,
+    group.candidateClient,
+    group.candidateHiringType,
+    group.candidateStatus,
+    group.candidateStage,
   ]
     .join(" ")
-    .toLowerCase()
-    .includes(needle);
+    .toLowerCase();
+  if (candidateText.includes(needle)) return true;
+
+  return group.docs.some((doc) =>
+    [
+      doc.docLabel,
+      doc.docType,
+      doc.status,
+      getDocumentStatusDisplay(doc.status).label,
+      doc.reviewedBy ?? "",
+      doc.reviewNote ?? "",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle),
+  );
 }
 
-function matchesTab(doc: ReviewDocument, tab: DocTab): boolean {
-  switch (tab) {
-    case "IN_REVIEW":
-      return doc.status === "REVIEW" || doc.status === "VALIDATING";
-    case "STAGED":
-      return doc.status === "STAGED";
-    case "CLARIFY":
-      return doc.status === "CLARIFY";
-    case "REJECTED":
-      return doc.status === "REJECTED";
-    case "VERIFIED":
-      return doc.status === "VERIFIED";
-    default:
-      return true;
+function urgencyRank(group: CandidateDocumentGroup): number {
+  const attention = group.summary.clarification + group.summary.rejected;
+  if (attention > 0) return 0;
+  if (group.summary.inReview > 0) return 1;
+  return 2;
+}
+
+function buildCandidateGroups(docs: ReviewDocument[]): CandidateDocumentGroup[] {
+  const groups = new Map<string, CandidateDocumentGroup>();
+  for (const doc of docs) {
+    let group = groups.get(doc.candidateId);
+    if (!group) {
+      group = {
+        candidateId: doc.candidateId,
+        candidateName: doc.candidateName,
+        candidateEmail: doc.candidateEmail,
+        candidatePosition: doc.candidatePosition,
+        candidateClient: doc.candidateClient,
+        candidateHiringType: doc.candidateHiringType,
+        candidateStatus: doc.candidateStatus,
+        candidateStage: doc.candidateStage,
+        docs: [],
+        summary: ZERO_SUMMARY,
+      };
+      groups.set(doc.candidateId, group);
+    }
+    group.docs.push(doc);
   }
+
+  return Array.from(groups.values())
+    .map((group) => ({ ...group, summary: summarizeDocuments(group.docs) }))
+    .sort((a, b) => {
+      const rankDiff = urgencyRank(a) - urgencyRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return a.candidateName.localeCompare(b.candidateName);
+    });
 }
 
 export function DocumentReview({
@@ -107,8 +140,9 @@ export function DocumentReview({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<DocTab>("ALL");
+  const [activeTab, setActiveTab] = useState<DocumentReviewTab>("ALL");
   const [selected, setSelected] = useState<ReviewDocument | null>(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -136,6 +170,8 @@ export function DocumentReview({
     return summarizeDocuments(docs);
   }, [docs]);
 
+  const candidateGroups = useMemo(() => buildCandidateGroups(docs), [docs]);
+
   const refresh = useCallback(async () => {
     setRefreshing(true);
     setLoadError(null);
@@ -155,21 +191,32 @@ export function DocumentReview({
     setSelected(updated);
     setNotice(message);
     onChanged();
+    // Candidate status/stage can change with a document action; refetch so every
+    // document in the group carries the fresh candidate fields.
+    void refresh();
   };
 
   const trimmedSearch = search.trim();
-  const searchFiltered = useMemo(
-    () => docs.filter((doc) => matchesDocument(doc, search)),
-    [docs, search],
+  const searchFilteredGroups = useMemo(
+    () => candidateGroups.filter((group) => matchesCandidateGroup(group, search)),
+    [candidateGroups, search],
   );
-  const filtered = useMemo(
-    () => searchFiltered.filter((doc) => matchesTab(doc, activeTab)),
-    [searchFiltered, activeTab],
+  const filteredGroups = useMemo(
+    () =>
+      searchFilteredGroups.filter(
+        (group) =>
+          activeTab === "ALL" ||
+          group.docs.some((doc) => matchesDocumentTab(doc.status, activeTab)),
+      ),
+    [searchFilteredGroups, activeTab],
   );
 
-  const uniqueCandidates = useMemo(
-    () => new Set(docs.map((doc) => doc.candidateId)).size,
-    [docs],
+  const selectedGroup = useMemo(
+    () =>
+      selectedCandidateId
+        ? candidateGroups.find((group) => group.candidateId === selectedCandidateId) ?? null
+        : null,
+    [candidateGroups, selectedCandidateId],
   );
 
   const percentOfTotal = (value: number) =>
@@ -206,7 +253,7 @@ export function DocumentReview({
     },
   ];
 
-  const tabs: { id: DocTab; label: string; count: number }[] = [
+  const tabs: { id: DocumentReviewTab; label: string; count: number }[] = [
     { id: "ALL", label: "All Documents", count: summary.total },
     { id: "IN_REVIEW", label: "In Review", count: summary.inReview },
     { id: "STAGED", label: "Awaiting Upload", count: summary.awaitingUpload },
@@ -218,6 +265,15 @@ export function DocumentReview({
   const clearFilters = () => {
     setActiveTab("ALL");
     onClearSearch();
+  };
+
+  const openCandidate = (candidateId: string) => {
+    setSelectedCandidateId(candidateId);
+  };
+
+  const closeCandidateModal = () => {
+    setSelectedCandidateId(null);
+    setSelected(null);
   };
 
   return (
@@ -310,7 +366,7 @@ export function DocumentReview({
 
           <section className="hr-card hr-docs-card" aria-label="Document review queue">
             <div className="hr-tabs-bar">
-              <div className="hr-tabs" role="tablist" aria-label="Filter documents by status">
+              <div className="hr-tabs" role="tablist" aria-label="Filter candidates by document status">
                 {tabs.map((tab) => (
                   <button
                     key={tab.id}
@@ -326,18 +382,19 @@ export function DocumentReview({
                 ))}
               </div>
               <span className="hr-result-count">
-                Showing <strong>{filtered.length}</strong> of <strong>{docs.length}</strong>{" "}
-                document{docs.length === 1 ? "" : "s"}
+                Showing <strong>{filteredGroups.length}</strong> of{" "}
+                <strong>{candidateGroups.length}</strong> candidate
+                {candidateGroups.length === 1 ? "" : "s"}
                 {docs.length > 0 && (
                   <>
                     {" "}
-                    · {uniqueCandidates} candidate{uniqueCandidates === 1 ? "" : "s"}
+                    · {docs.length} document{docs.length === 1 ? "" : "s"}
                   </>
                 )}
               </span>
             </div>
 
-            {filtered.length === 0 ? (
+            {filteredGroups.length === 0 ? (
               <div className="hr-empty">
                 <span className="hr-empty-icon">
                   <Icon name={docs.length === 0 ? "file-text" : "search"} size={21} />
@@ -345,7 +402,7 @@ export function DocumentReview({
                 <strong>
                   {docs.length === 0
                     ? "No documents in the review queue yet"
-                    : "No documents match your filters"}
+                    : "No candidates match your filters"}
                 </strong>
                 <p>
                   {docs.length === 0
@@ -378,71 +435,94 @@ export function DocumentReview({
                 <div className="hr-table-scroll">
                   <table className="hr-table hr-table-docs">
                     <colgroup>
-                      {["22%", "21%", "16%", "13%", "14%", "14%"].map((width, index) => (
+                      {["24%", "21%", "21%", "22%", "12%"].map((width, index) => (
                         <col key={index} style={{ width }} />
                       ))}
                     </colgroup>
                     <thead>
                       <tr>
-                        <th scope="col">Document</th>
                         <th scope="col">Candidate</th>
                         <th scope="col">Role / Client</th>
+                        <th scope="col">Document Progress</th>
                         <th scope="col">Status</th>
-                        <th scope="col">Last Updated</th>
                         <th scope="col" aria-label="Actions" />
                       </tr>
                     </thead>
                     <tbody>
-                      {filtered.map((doc) => {
-                        const docStatus = getDocumentStatusDisplay(doc.status);
-                        const actionLabel = doc.status === "VERIFIED" ? "View" : "Review";
+                      {filteredGroups.map((group) => {
+                        const { summary: groupSummary } = group;
+                        const percent = groupSummary.total
+                          ? Math.round((groupSummary.verified / groupSummary.total) * 100)
+                          : 0;
+                        const attention =
+                          groupSummary.clarification + groupSummary.rejected;
+                        const allVerified =
+                          groupSummary.total > 0 &&
+                          groupSummary.verified === groupSummary.total;
+
                         return (
-                          <tr key={doc.id}>
+                          <tr key={group.candidateId}>
                             <td>
-                              <div className="hr-doc-cell">
-                                <span className={`hr-doc-icon tone-${docStatus.tone}`}>
-                                  <Icon name="file-text" size={17} />
-                                </span>
-                                <div className="hr-doc-info">
-                                  <div className="hr-doc-name" title={doc.docLabel}>
-                                    {doc.docLabel}
-                                  </div>
-                                  <div className="hr-doc-sub">
-                                    Version {doc.version} ·{" "}
-                                    {doc.docType === "aadhaar" ? "Front & back" : "Required"}
-                                  </div>
+                              <button
+                                type="button"
+                                className="hr-cand-link"
+                                onClick={() => openCandidate(group.candidateId)}
+                                title={`View documents for ${group.candidateName}`}
+                              >
+                                {group.candidateName}
+                              </button>
+                              <div className="hr-cand-id">{group.candidateId}</div>
+                            </td>
+                            <td>
+                              <div
+                                className="hr-cell-strong"
+                                title={group.candidatePosition}
+                              >
+                                {group.candidatePosition}
+                              </div>
+                              <div className="hr-cell-sub" title={group.candidateClient}>
+                                {group.candidateClient} · {group.candidateHiringType}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="hr-progress-cell">
+                                <div className="hr-progress-track">
+                                  <span style={{ width: `${percent}%` }} />
                                 </div>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="hr-cand-name" title={doc.candidateName}>
-                                {doc.candidateName}
-                              </div>
-                              <div className="hr-cand-id">{doc.candidateId}</div>
-                            </td>
-                            <td>
-                              <div className="hr-cell-strong" title={doc.candidatePosition}>
-                                {doc.candidatePosition}
-                              </div>
-                              <div className="hr-cell-sub" title={doc.candidateClient}>
-                                {doc.candidateClient} · {doc.candidateHiringType}
-                              </div>
-                            </td>
-                            <td>
-                              <span className={`hr-pill hr-pill-${docStatus.tone}`}>
-                                {docStatus.label}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="hr-cell-strong hr-nowrap">
-                                {formatShortDate(doc.updatedAt)}
+                                <span className="hr-progress-value">{percent}%</span>
                               </div>
                               <div className="hr-cell-sub">
-                                {doc.reviewedBy
-                                  ? doc.reviewedBy
-                                  : doc.status === "STAGED"
-                                    ? "Not uploaded yet"
-                                    : "Awaiting review"}
+                                {groupSummary.verified} of {groupSummary.total} verified
+                              </div>
+                            </td>
+                            <td>
+                              <div className="hr-pill-stack">
+                                {groupSummary.inReview > 0 && (
+                                  <span className="hr-pill hr-pill-progress">
+                                    {groupSummary.inReview} in review
+                                  </span>
+                                )}
+                                {groupSummary.awaitingUpload > 0 && (
+                                  <span className="hr-pill hr-pill-neutral">
+                                    {groupSummary.awaitingUpload} awaiting upload
+                                  </span>
+                                )}
+                                {attention > 0 && (
+                                  <span className="hr-pill hr-pill-pending">
+                                    {attention} needs attention
+                                  </span>
+                                )}
+                                {allVerified && (
+                                  <span className="hr-pill hr-pill-approved">All verified</span>
+                                )}
+                                {groupSummary.inReview === 0 &&
+                                  groupSummary.awaitingUpload === 0 &&
+                                  attention === 0 &&
+                                  !allVerified && (
+                                    <span className="hr-pill hr-pill-neutral">
+                                      {groupSummary.verified} verified
+                                    </span>
+                                  )}
                               </div>
                             </td>
                             <td>
@@ -450,9 +530,9 @@ export function DocumentReview({
                                 <button
                                   type="button"
                                   className="hr-view-btn"
-                                  onClick={() => setSelected(doc)}
+                                  onClick={() => openCandidate(group.candidateId)}
                                 >
-                                  {actionLabel}
+                                  View documents
                                 </button>
                               </div>
                             </td>
@@ -464,18 +544,30 @@ export function DocumentReview({
                 </div>
                 <div className="hr-table-footer">
                   <span>
-                    Showing {filtered.length} of {docs.length} document
+                    Showing {filteredGroups.length} of {candidateGroups.length} candidate
+                    {candidateGroups.length === 1 ? "" : "s"} · {docs.length} document
                     {docs.length === 1 ? "" : "s"}
                   </span>
                   <span className="hr-table-hint">
                     <Icon name="file-search" size={13} />
-                    Open Review to mark received, verify, request clarification or reject.
+                    Click a candidate name to open their documents and review each one.
                   </span>
                 </div>
               </>
             )}
           </section>
         </>
+      )}
+
+      {selectedGroup && (
+        <CandidateDocumentsModal
+          key={selectedGroup.candidateId}
+          group={selectedGroup}
+          activeTab={activeTab}
+          docModalOpen={selected !== null}
+          onClose={closeCandidateModal}
+          onSelectDocument={(doc) => setSelected(doc)}
+        />
       )}
 
       {selected && (
