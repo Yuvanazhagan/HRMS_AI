@@ -20,6 +20,7 @@ from src.db import connect
 from src.domain.workflows import (
     SETTINGS_DEFAULTS,
     approval_action,
+    approval_plan,
     derive_workflow_state,
     doc_label,
     document_action,
@@ -451,7 +452,11 @@ class PostgresWorkflowRepository:
             items = [_approval_item(row) for row in cur.fetchall()]
             cur.execute(_APPROVAL_SUMMARY_SQL)
             summary = _approval_summary(cur.fetchone())
-        return {"items": items, "summary": summary}
+        return {
+            "items": items,
+            "summary": summary,
+            "plan": [dict(step) for step in approval_plan()],
+        }
 
     def update_approval(
         self, approval_id: int, action: str, comment: str | None = None, actor: str = "Ravi Menon"

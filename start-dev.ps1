@@ -7,7 +7,7 @@
     Run from the repository root (or double-click start-dev.cmd). Steps:
       1. Ensure Docker Desktop is running and start Postgres, Azurite, Mailpit
       2. Apply database migrations + seed (idempotent)
-      3. Start backend  - Azure Functions host (Python 3.11) -> http://localhost:7071
+      3. Start backend  - Azure Functions host (Python from apps\backend\.venv, else Python 3.11) -> http://localhost:7071
       4. Start frontend - Next.js dev server in .\apps\frontend -> http://localhost:3000
 
     Press Ctrl+C to stop the backend and frontend.
@@ -74,8 +74,20 @@ foreach ($exe in 'docker', 'func.cmd', 'npm.cmd', 'node.exe') {
         throw "$exe not found on PATH. Install Docker Desktop, Node 20+, and: npm i -g azure-functions-core-tools@4"
     }
 }
-if (-not (Get-Command 'py' -ErrorAction SilentlyContinue)) {
-    throw 'Python launcher (py) not found. Install Python 3.11.'
+# Python: prefer apps\backend\.venv, otherwise fall back to Python 3.11 via the py launcher
+$VenvPython = Join-Path $Backend '.venv\Scripts\python.exe'
+if (Test-Path $VenvPython) {
+    $UseVenv    = $true
+    $PythonExe  = $VenvPython
+    $PythonArgs = @()
+    Write-Host "Using Python from .venv: $VenvPython" -ForegroundColor DarkGray
+} elseif (Get-Command 'py' -ErrorAction SilentlyContinue) {
+    $UseVenv    = $false
+    $PythonExe  = 'py'
+    $PythonArgs = @('-3.11')
+    Write-Host 'Using Python 3.11 via py launcher (no apps\backend\.venv found)' -ForegroundColor DarkGray
+} else {
+    throw 'No Python interpreter found. Install Python 3.11, or create apps\backend\.venv and run: pip install -r requirements.txt'
 }
 
 $busy = @(7071, 3000) | Where-Object { Test-PortListening $_ }
@@ -92,16 +104,18 @@ if (-not (Test-Path $envFile)) {
 }
 $localSettings = Join-Path $Backend 'local.settings.json'
 if (-not (Test-Path $localSettings)) {
-    @'
-{
-  "IsEncrypted": false,
-  "Values": {
-    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "FUNCTIONS_WORKER_RUNTIME": "python",
-    "PYTHON_ENABLE_WORKER_EXTENSIONS": "0"
-  }
-}
-'@ | Set-Content -Path $localSettings -Encoding UTF8
+    $workerValues = [ordered]@{
+        AzureWebJobsStorage           = 'UseDevelopmentStorage=true'
+        FUNCTIONS_WORKER_RUNTIME      = 'python'
+        PYTHON_ENABLE_WORKER_EXTENSIONS = '0'
+    }
+    if ($UseVenv) {
+        $workerValues['languageWorkers__python__defaultExecutablePath'] = $PythonExe
+    }
+    [ordered]@{
+        IsEncrypted = $false
+        Values      = $workerValues
+    } | ConvertTo-Json -Depth 4 | Set-Content -Path $localSettings -Encoding UTF8
     Write-Host 'Created apps\backend\local.settings.json' -ForegroundColor DarkGray
 }
 
@@ -141,7 +155,7 @@ if (-not (Wait-Tcp '127.0.0.1' 10000 60)) { throw 'Azurite did not start on port
 Write-Host 'Applying database migrations + seed...' -ForegroundColor Cyan
 Push-Location $Backend
 try {
-    & py -3.11 scripts\db_init.py
+    & $PythonExe @PythonArgs scripts\db_init.py
     if ($LASTEXITCODE -ne 0) { throw 'Database init failed (apps\backend\scripts\db_init.py)' }
 } finally { Pop-Location }
 
@@ -162,7 +176,11 @@ $failed = $false
 
 try {
     Write-Host 'Starting backend (Azure Functions on :7071)...' -ForegroundColor Cyan
-    $env:PY_PYTHON = '3.11'
+    if ($UseVenv) {
+        Remove-Item Env:PY_PYTHON -ErrorAction SilentlyContinue
+    } else {
+        $env:PY_PYTHON = '3.11'
+    }
     $backendProc = Start-Process -FilePath (Get-Command func.cmd).Source `
         -ArgumentList 'start', '--port', '7071' `
         -WorkingDirectory $Backend -NoNewWindow -PassThru

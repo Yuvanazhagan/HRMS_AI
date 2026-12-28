@@ -3,16 +3,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon, type IconName } from "../../_components/Icon";
 import { ApprovalDecisionModal } from "./ApprovalDecisionModal";
+import { CandidateApprovalsModal } from "./CandidateApprovalsModal";
 import {
-  formatDateTime,
-  formatShortDate,
   getApprovalStatusDisplay,
+  matchesApprovalTab,
   summarizeApprovals,
 } from "./utils";
 import type {
   ApprovalActionResponse,
   ApprovalItem,
+  ApprovalPlanStep,
   ApprovalsResponse,
+  ApprovalTab,
+  CandidateApprovalGroup,
   TabId,
 } from "./types";
 
@@ -23,8 +26,6 @@ interface ApprovalsProps {
   onNavigate: (tab: TabId) => void;
 }
 
-type ApprovalTab = "ALL" | "PENDING" | "APPROVED" | "REJECTED" | "RETURNED";
-
 interface ApprovalKpi {
   label: string;
   value: number;
@@ -32,6 +33,35 @@ interface ApprovalKpi {
   tone: "purple" | "ready" | "rose" | "amber";
   delta: string;
 }
+
+const ZERO_SUMMARY = {
+  total: 0,
+  pending: 0,
+  approved: 0,
+  rejected: 0,
+  returned: 0,
+};
+
+const DEFAULT_PLAN: ApprovalPlanStep[] = [
+  {
+    level: 1,
+    levelName: "Hiring Manager",
+    ownerRole: "hiring_manager",
+    ruleReason: "Default approval matrix - level 1",
+  },
+  {
+    level: 2,
+    levelName: "Business Head",
+    ownerRole: "business_head",
+    ruleReason: "Default approval matrix - level 2",
+  },
+  {
+    level: 3,
+    levelName: "Vice President",
+    ownerRole: "vice_president",
+    ruleReason: "Default approval matrix - level 3",
+  },
+];
 
 async function fetchApprovals(): Promise<ApprovalsResponse> {
   const response = await fetch("/api/approvals", { cache: "no-store" });
@@ -42,7 +72,14 @@ async function fetchApprovals(): Promise<ApprovalsResponse> {
   if (!data || !Array.isArray(data.items)) {
     throw new Error("Unexpected response from the server.");
   }
-  return { items: data.items as ApprovalItem[], summary: data.summary };
+  const plan = Array.isArray(data.plan) && data.plan.length > 0
+    ? (data.plan as ApprovalPlanStep[])
+    : DEFAULT_PLAN;
+  return {
+    items: data.items as ApprovalItem[],
+    summary: data.summary,
+    plan,
+  };
 }
 
 function loadErrorMessage(error: unknown): string {
@@ -50,36 +87,134 @@ function loadErrorMessage(error: unknown): string {
   return `Could not load approvals: ${message}`;
 }
 
-function matchesApproval(approval: ApprovalItem, query: string): boolean {
+function buildCandidateApprovalGroups(items: ApprovalItem[]): CandidateApprovalGroup[] {
+  const groups = new Map<string, CandidateApprovalGroup>();
+  for (const item of items) {
+    let group = groups.get(item.candidateId);
+    if (!group) {
+      group = {
+        candidateId: item.candidateId,
+        candidateName: item.candidateName,
+        candidateEmail: item.candidateEmail,
+        candidatePosition: item.candidatePosition,
+        candidateClient: item.candidateClient,
+        candidateHiringType: item.candidateHiringType,
+        candidateStatus: item.candidateStatus,
+        candidateStage: item.candidateStage,
+        approvals: [],
+        summary: ZERO_SUMMARY,
+      };
+      groups.set(item.candidateId, group);
+    }
+    group.approvals.push(item);
+  }
+
+  return Array.from(groups.values())
+    .map((group) => {
+      const approvals = [...group.approvals].sort((a, b) => a.level - b.level);
+      return { ...group, approvals, summary: summarizeApprovals(approvals) };
+    })
+    .sort((a, b) => {
+      const rankDiff = approvalUrgencyRank(a) - approvalUrgencyRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return a.candidateName.localeCompare(b.candidateName);
+    });
+}
+
+function approvalUrgencyRank(group: CandidateApprovalGroup): number {
+  if (group.approvals.some((item) => item.status === "REJECTED")) return 0;
+  if (group.approvals.some((item) => item.status === "RETURNED")) return 1;
+  if (group.approvals.some((item) => item.status === "PENDING")) return 2;
+  return 3;
+}
+
+interface ChainState {
+  label: string;
+  tone: string;
+  detail: string;
+}
+
+function chainStateFor(group: CandidateApprovalGroup, totalLevels: number): ChainState {
+  const rejected = group.approvals.find((item) => item.status === "REJECTED");
+  if (rejected) {
+    return {
+      label: "Rejected",
+      tone: "rejected",
+      detail: `Rejected at ${rejected.levelName}`,
+    };
+  }
+  const returned = group.approvals.find((item) => item.status === "RETURNED");
+  if (returned) {
+    return {
+      label: "Returned",
+      tone: "returned",
+      detail: `Returned at ${returned.levelName}`,
+    };
+  }
+  const pending = [...group.approvals]
+    .filter((item) => item.status === "PENDING")
+    .sort((a, b) => a.level - b.level)[0];
+  if (pending) {
+    return {
+      label: "Pending",
+      tone: "pending",
+      detail: `Awaiting ${pending.levelName}`,
+    };
+  }
+  if (totalLevels > 0 && group.approvals.filter((item) => item.status === "APPROVED").length >= totalLevels) {
+    return { label: "Approved", tone: "approved", detail: "All approvals completed" };
+  }
+  return { label: "Pending", tone: "pending", detail: "Awaiting next approval" };
+}
+
+function matchesCandidateGroup(
+  group: CandidateApprovalGroup,
+  plan: ApprovalPlanStep[],
+  query: string,
+): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [
-    approval.candidateName,
-    approval.candidateId,
-    approval.candidateEmail,
-    approval.candidatePosition,
-    approval.candidateClient,
-    approval.candidateHiringType,
-    approval.levelName,
-    approval.ownerRole,
-    approval.ruleReason,
-    approval.status,
-    getApprovalStatusDisplay(approval.status).label,
-    approval.comment ?? "",
-    approval.decidedBy ?? "",
+
+  const candidateText = [
+    group.candidateName,
+    group.candidateId,
+    group.candidateEmail,
+    group.candidatePosition,
+    group.candidateClient,
+    group.candidateHiringType,
+    group.candidateStatus,
+    group.candidateStage,
+    ...plan.map((step) => `${step.levelName} ${step.ownerRole}`),
   ]
     .join(" ")
-    .toLowerCase()
-    .includes(needle);
+    .toLowerCase();
+  if (candidateText.includes(needle)) return true;
+
+  return group.approvals.some((item) =>
+    [
+      item.levelName,
+      item.ownerRole,
+      item.ruleReason,
+      item.status,
+      getApprovalStatusDisplay(item.status).label,
+      item.decidedBy ?? "",
+      item.comment ?? "",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle),
+  );
 }
 
 export function Approvals({ search, onClearSearch, onChanged, onNavigate }: ApprovalsProps) {
   const [items, setItems] = useState<ApprovalItem[]>([]);
+  const [plan, setPlan] = useState<ApprovalPlanStep[]>(DEFAULT_PLAN);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ApprovalTab>("ALL");
   const [selected, setSelected] = useState<ApprovalItem | null>(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -89,6 +224,7 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
       .then((data) => {
         if (cancelled) return;
         setItems(data.items);
+        setPlan(data.plan ?? DEFAULT_PLAN);
         setLoading(false);
       })
       .catch((error: unknown) => {
@@ -102,7 +238,12 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
     };
   }, []);
 
-  const summary = useMemo(() => summarizeApprovals(items), [items]);
+  const summary = useMemo(() => {
+    if (items.length === 0) return ZERO_SUMMARY;
+    return summarizeApprovals(items);
+  }, [items]);
+
+  const candidateGroups = useMemo(() => buildCandidateApprovalGroups(items), [items]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -110,6 +251,7 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
     try {
       const data = await fetchApprovals();
       setItems(data.items);
+      setPlan(data.plan ?? DEFAULT_PLAN);
       onChanged();
     } catch (error) {
       setLoadError(loadErrorMessage(error));
@@ -119,7 +261,6 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
   }, [onChanged]);
 
   const handleUpdated = (result: ApprovalActionResponse, message: string) => {
-    const rank: Record<string, number> = { PENDING: 0, RETURNED: 1, REJECTED: 2 };
     setItems((previous) => {
       let next = previous.map((item) =>
         item.id === result.approval.id ? result.approval : item,
@@ -130,28 +271,35 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
       ) {
         next = [...next, result.nextApproval];
       }
-      return [...next].sort((a, b) => {
-        const byStatus = (rank[a.status] ?? 3) - (rank[b.status] ?? 3);
-        if (byStatus !== 0) return byStatus;
-        return new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime();
-      });
+      return next;
     });
     setSelected(null);
     setNotice(message);
     onChanged();
+    void refresh();
   };
 
   const trimmedSearch = search.trim();
-  const searchFiltered = useMemo(
-    () => items.filter((item) => matchesApproval(item, search)),
-    [items, search],
+  const searchFilteredGroups = useMemo(
+    () => candidateGroups.filter((group) => matchesCandidateGroup(group, plan, search)),
+    [candidateGroups, plan, search],
   );
-  const filtered = useMemo(
+  const filteredGroups = useMemo(
     () =>
-      searchFiltered.filter(
-        (item) => activeTab === "ALL" || item.status === activeTab,
+      searchFilteredGroups.filter(
+        (group) =>
+          activeTab === "ALL" ||
+          group.approvals.some((item) => matchesApprovalTab(item.status, activeTab)),
       ),
-    [searchFiltered, activeTab],
+    [searchFilteredGroups, activeTab],
+  );
+
+  const selectedGroup = useMemo(
+    () =>
+      selectedCandidateId
+        ? candidateGroups.find((group) => group.candidateId === selectedCandidateId) ?? null
+        : null,
+    [candidateGroups, selectedCandidateId],
   );
 
   const percentOfTotal = (value: number) =>
@@ -200,6 +348,17 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
     setActiveTab("ALL");
     onClearSearch();
   };
+
+  const openCandidate = (candidateId: string) => {
+    setSelectedCandidateId(candidateId);
+  };
+
+  const closeCandidateModal = () => {
+    setSelectedCandidateId(null);
+    setSelected(null);
+  };
+
+  const totalLevels = plan.length;
 
   return (
     <>
@@ -291,7 +450,7 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
 
           <section className="hr-card hr-approvals-card" aria-label="Approval queue">
             <div className="hr-tabs-bar">
-              <div className="hr-tabs" role="tablist" aria-label="Filter approvals by status">
+              <div className="hr-tabs" role="tablist" aria-label="Filter candidates by approval status">
                 {tabs.map((tab) => (
                   <button
                     key={tab.id}
@@ -307,12 +466,19 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
                 ))}
               </div>
               <span className="hr-result-count">
-                Showing <strong>{filtered.length}</strong> of <strong>{items.length}</strong>{" "}
-                approval step{items.length === 1 ? "" : "s"}
+                Showing <strong>{filteredGroups.length}</strong> of{" "}
+                <strong>{candidateGroups.length}</strong> candidate
+                {candidateGroups.length === 1 ? "" : "s"}
+                {items.length > 0 && (
+                  <>
+                    {" "}
+                    · {items.length} approval step{items.length === 1 ? "" : "s"}
+                  </>
+                )}
               </span>
             </div>
 
-            {filtered.length === 0 ? (
+            {filteredGroups.length === 0 ? (
               <div className="hr-empty">
                 <span className="hr-empty-icon">
                   <Icon name={items.length === 0 ? "inbox" : "search"} size={21} />
@@ -320,7 +486,7 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
                 <strong>
                   {items.length === 0
                     ? "No approvals in the queue yet"
-                    : "No approvals match your filters"}
+                    : "No candidates match your filters"}
                 </strong>
                 <p>
                   {items.length === 0
@@ -350,105 +516,120 @@ export function Approvals({ search, onClearSearch, onChanged, onNavigate }: Appr
               </div>
             ) : (
               <>
-                <div className="hr-approval-list">
-                  {filtered.map((approval) => {
-                    const status = getApprovalStatusDisplay(approval.status);
-                    const actionLabel =
-                      approval.status === "PENDING"
-                        ? "Decide"
-                        : approval.status === "APPROVED"
-                          ? "View"
-                          : "Review";
-                    return (
-                      <article key={approval.id} className="hr-approval-row">
-                        <div className="hr-approval-level-col">
-                          <span className="hr-approval-level-badge">L{approval.level}</span>
-                        </div>
+                <div className="hr-table-scroll">
+                  <table className="hr-table hr-table-docs">
+                    <colgroup>
+                      {["24%", "21%", "21%", "22%", "12%"].map((width, index) => (
+                        <col key={index} style={{ width }} />
+                      ))}
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">Candidate</th>
+                        <th scope="col">Role / Client</th>
+                        <th scope="col">Approval Progress</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" aria-label="Actions" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredGroups.map((group) => {
+                        const approvedCount = group.approvals.filter(
+                          (item) => item.status === "APPROVED",
+                        ).length;
+                        const percent = totalLevels
+                          ? Math.round((approvedCount / totalLevels) * 100)
+                          : 0;
+                        const chainState = chainStateFor(group, totalLevels);
 
-                        <div className="hr-approval-main">
-                          <div className="hr-approval-top">
-                            <div className="hr-approval-person">
-                              <span className="hr-approval-name">{approval.candidateName}</span>
-                              <span className={`hr-pill hr-pill-${status.tone}`}>
-                                {status.label}
-                              </span>
-                              <span className="hr-approval-level-tag">
-                                {approval.levelName}
-                              </span>
-                            </div>
-                            <span className="hr-approval-date">
-                              {approval.status === "PENDING"
-                                ? approval.dueAt
-                                  ? `Due ${formatShortDate(approval.dueAt)}`
-                                  : `Opened ${formatShortDate(approval.openedAt)}`
-                                : approval.decidedAt
-                                  ? `Decided ${formatShortDate(approval.decidedAt)}`
-                                  : ""}
-                            </span>
-                          </div>
-
-                          <div className="hr-approval-sub">
-                            {approval.candidateId} · {approval.candidatePosition} ·{" "}
-                            {approval.candidateClient} · {approval.candidateHiringType}
-                          </div>
-
-                          <div className="hr-approval-rule">
-                            <Icon name="info" size={14} />
-                            <span>{approval.ruleReason}</span>
-                          </div>
-
-                          {approval.comment && (
-                            <div className="hr-approval-comment">
-                              <Icon name="file-text" size={14} />
-                              <span>
-                                “{approval.comment}”
-                                {approval.decidedBy ? (
-                                  <em>
-                                    {" "}
-                                    — {approval.decidedBy}
-                                    {approval.decidedAt
-                                      ? `, ${formatDateTime(approval.decidedAt)}`
-                                      : ""}
-                                  </em>
-                                ) : null}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="hr-approval-action">
-                          <button
-                            type="button"
-                            className={`hr-btn hr-btn-sm ${
-                              approval.status === "PENDING"
-                                ? "hr-btn-primary"
-                                : "hr-btn-ghost"
-                            }`}
-                            onClick={() => setSelected(approval)}
-                          >
-                            {actionLabel}
-                            <Icon name="arrow-right" size={14} />
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
+                        return (
+                          <tr key={group.candidateId}>
+                            <td>
+                              <button
+                                type="button"
+                                className="hr-cand-link"
+                                onClick={() => openCandidate(group.candidateId)}
+                                title={`View approvals for ${group.candidateName}`}
+                              >
+                                {group.candidateName}
+                              </button>
+                              <div className="hr-cand-id">{group.candidateId}</div>
+                            </td>
+                            <td>
+                              <div
+                                className="hr-cell-strong"
+                                title={group.candidatePosition}
+                              >
+                                {group.candidatePosition}
+                              </div>
+                              <div className="hr-cell-sub" title={group.candidateClient}>
+                                {group.candidateClient} · {group.candidateHiringType}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="hr-progress-cell">
+                                <div className="hr-progress-track">
+                                  <span style={{ width: `${percent}%` }} />
+                                </div>
+                                <span className="hr-progress-value">{percent}%</span>
+                              </div>
+                              <div className="hr-cell-sub">
+                                {approvedCount} of {totalLevels} approvals approved
+                              </div>
+                            </td>
+                            <td>
+                              <div className="hr-pill-stack">
+                                <span className={`hr-pill hr-pill-${chainState.tone}`}>
+                                  {chainState.label}
+                                </span>
+                              </div>
+                              <div className="hr-cell-sub">{chainState.detail}</div>
+                            </td>
+                            <td>
+                              <div className="hr-row-actions">
+                                <button
+                                  type="button"
+                                  className="hr-view-btn"
+                                  onClick={() => openCandidate(group.candidateId)}
+                                >
+                                  View details
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
                 <div className="hr-table-footer">
                   <span>
-                    Showing {filtered.length} of {items.length} approval step
+                    Showing {filteredGroups.length} of {candidateGroups.length} candidate
+                    {candidateGroups.length === 1 ? "" : "s"} · {items.length} approval step
                     {items.length === 1 ? "" : "s"}
                   </span>
                   <span className="hr-table-hint">
                     <Icon name="info" size={13} />
-                    Approving Hiring Manager unlocks HR approval; final approval completes the
-                    candidate once documents are verified.
+                    Click a candidate name to see the full approval chain and who needs to
+                    approve next.
                   </span>
                 </div>
               </>
             )}
           </section>
         </>
+      )}
+
+      {selectedGroup && (
+        <CandidateApprovalsModal
+          key={selectedGroup.candidateId}
+          group={selectedGroup}
+          plan={plan}
+          activeTab={activeTab}
+          decisionOpen={selected !== null}
+          onClose={closeCandidateModal}
+          onDecide={(approval) => setSelected(approval)}
+        />
       )}
 
       {selected && (

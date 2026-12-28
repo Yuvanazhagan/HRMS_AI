@@ -119,9 +119,15 @@ APPROVAL_PLAN: tuple[dict[str, Any], ...] = (
     },
     {
         "level": 2,
-        "levelName": "HR",
-        "ownerRole": "hr",
+        "levelName": "Business Head",
+        "ownerRole": "business_head",
         "ruleReason": "Default approval matrix - level 2",
+    },
+    {
+        "level": 3,
+        "levelName": "Vice President",
+        "ownerRole": "vice_president",
+        "ruleReason": "Default approval matrix - level 3",
     },
 )
 

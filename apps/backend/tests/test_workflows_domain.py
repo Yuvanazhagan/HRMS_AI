@@ -43,9 +43,15 @@ def test_document_action_transitions_and_notes():
 
 def test_approval_plan_and_action_rules():
     plan = approval_plan()
-    assert [step["level"] for step in plan] == [1, 2]
-    assert next_approval_level(1)["levelName"] == "HR"
-    assert next_approval_level(2) is None
+    assert [step["level"] for step in plan] == [1, 2, 3]
+    assert [step["levelName"] for step in plan] == [
+        "Hiring Manager",
+        "Business Head",
+        "Vice President",
+    ]
+    assert next_approval_level(1)["levelName"] == "Business Head"
+    assert next_approval_level(2)["levelName"] == "Vice President"
+    assert next_approval_level(3) is None
 
     assert approval_action("APPROVE", "PENDING") == ("APPROVED", "APPROVED", None, 200)
     assert approval_action("REJECT", "PENDING", "not eligible")[:3] == (

@@ -9,7 +9,8 @@ creation, plus persisted **Document Review**, **Approvals**, **Reports** and
 
 ## Run locally
 
-Prerequisites: Python 3.11, Docker Desktop, Azure Functions Core Tools v4, Azurite.
+Prerequisites: Python 3.11 (or a `.venv` under `apps/backend` created from
+`requirements.txt`, e.g. Python 3.12), Docker Desktop, Azure Functions Core Tools v4, Azurite.
 
 ```powershell
 cd apps\backend
@@ -50,9 +51,10 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
   (`Draft / Candidate Created` → `In Progress / Document Review` →
   `In Progress / Approval Workflow` → `Completed / Ready to Join`), write an
   `audit_events` row, and are persisted in PostgreSQL.
-- Approving level 1 activates level 2 (`HR`) automatically; approving the final
-  level completes the candidate once all required documents are verified.
-- Existing candidates are backfilled by migration `002_workflows.sql`; the seeded
+- Approving level 1 (Hiring Manager) activates level 2 (Business Head); approving
+  level 2 activates level 3 (Vice President); approving the final level completes
+  the candidate once all required documents are verified. Existing candidates are
+  migrated to the 3-level chain by `004_approval_chain.sql`; the seeded
   `TS-DEMO2345` candidate starts with mixed documents and level 1 approved.
 - Settings are stored in the singleton `hr_settings` row and persist across users.
 
@@ -93,13 +95,14 @@ src/functions/app.py     HTTP routes
 db/migrations/           001_init.sql (tables, indexes) + 002_workflows.sql (review/approval/settings)
 db/seed/                 001_seed.sql (clients, config v1, policies, demo candidate + workflow rows)
 scripts/db_init.py       applies migrations + seed (tracks schema_migrations)
-scripts/dev.ps1          starts Azurite + Functions host (PY_PYTHON=3.11)
+scripts/dev.ps1          starts Azurite + Functions host (uses .venv if present, else PY_PYTHON=3.11)
 tests/                   pytest suite
 ```
 
 ## Notes
 
-- **PY_PYTHON=3.11** is required: Core Tools otherwise picks the 3.13 launcher.
+- **Python selection:** the scripts use `apps/backend/.venv` when present; otherwise
+  they fall back to **PY_PYTHON=3.11** (Core Tools would otherwise pick the 3.13 launcher default).
 - **Postgres port 5433**: docker compose maps 5433:5432 because the Windows
   `postgresql-x64-18` service already listens on 5432.
 - Reset database: `docker compose down -v && docker compose up -d` then

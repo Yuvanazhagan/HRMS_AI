@@ -97,25 +97,44 @@ def test_document_and_approval_flow_persists_and_completes_candidate():
         assert candidate["status"] == "In Progress" and candidate["stage"] == "Approval Workflow"
         assert candidate["documentsVerified"] == 7 and candidate["documentsTotal"] == 7
 
-        # Level 1 approval activates level 2.
-        approvals = wf_repo.list_approvals(search=payload["email"])["items"]
-        assert len(approvals) == 1
-        lvl1 = approvals[0]
+        # Level 1 approval activates level 2 (Business Head).
+        approvals = wf_repo.list_approvals(search=payload["email"])
+        assert [step["levelName"] for step in approvals["plan"]] == [
+            "Hiring Manager",
+            "Business Head",
+            "Vice President",
+        ]
+        assert len(approvals["items"]) == 1
+        lvl1 = approvals["items"][0]
         result, error = wf_repo.update_approval(lvl1["id"], "APPROVE", "Looks good", actor=actor)
         assert error is None
         assert result["approval"]["status"] == "APPROVED"
         assert result["nextApproval"]["level"] == 2 and result["nextApproval"]["status"] == "PENDING"
+        assert result["nextApproval"]["levelName"] == "Business Head"
         assert result["candidate"]["status"] == "In Progress"
 
-        # Level 2 approval completes the candidate.
-        result, error = wf_repo.update_approval(result["nextApproval"]["id"], "APPROVE", "HR cleared", actor=actor)
+        # Level 2 approval activates level 3 (Vice President).
+        result, error = wf_repo.update_approval(
+            result["nextApproval"]["id"], "APPROVE", "Business signs off", actor=actor
+        )
         assert error is None
+        assert result["approval"]["status"] == "APPROVED"
+        assert result["nextApproval"]["level"] == 3 and result["nextApproval"]["status"] == "PENDING"
+        assert result["nextApproval"]["levelName"] == "Vice President"
+        assert result["candidate"]["status"] == "In Progress"
+
+        # Final approval completes the candidate.
+        result, error = wf_repo.update_approval(
+            result["nextApproval"]["id"], "APPROVE", "VP cleared", actor=actor
+        )
+        assert error is None
+        assert result["nextApproval"] is None
         assert result["candidate"]["status"] == "Completed"
         assert result["candidate"]["stage"] == "Ready to Join"
 
         candidate = cand_repo.get(cid)
         assert candidate["status"] == "Completed"
-        assert candidate["approvalsApproved"] == 2 and candidate["approvalsTotal"] == 2
+        assert candidate["approvalsApproved"] == 3 and candidate["approvalsTotal"] == 3
 
         # Approved steps cannot be decided again or reopened here.
         again, error = wf_repo.update_approval(lvl1["id"], "APPROVE", actor=actor)

@@ -106,6 +106,27 @@ export interface DocumentsResponse {
   summary: DocumentSummary;
 }
 
+export type DocumentReviewTab =
+  | "ALL"
+  | "IN_REVIEW"
+  | "STAGED"
+  | "CLARIFY"
+  | "REJECTED"
+  | "VERIFIED";
+
+export interface CandidateDocumentGroup {
+  candidateId: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePosition: string;
+  candidateClient: string;
+  candidateHiringType: string;
+  candidateStatus: string;
+  candidateStage: string;
+  docs: ReviewDocument[];
+  summary: DocumentSummary;
+}
+
 export type DocumentAction =
   | "MARK_RECEIVED"
   | "VERIFY"
@@ -162,6 +183,29 @@ export interface ApprovalSummary {
 
 export interface ApprovalsResponse {
   items: ApprovalItem[];
+  summary: ApprovalSummary;
+  plan?: ApprovalPlanStep[];
+}
+
+export interface ApprovalPlanStep {
+  level: number;
+  levelName: string;
+  ownerRole: string;
+  ruleReason: string;
+}
+
+export type ApprovalTab = "ALL" | "PENDING" | "APPROVED" | "REJECTED" | "RETURNED";
+
+export interface CandidateApprovalGroup {
+  candidateId: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePosition: string;
+  candidateClient: string;
+  candidateHiringType: string;
+  candidateStatus: string;
+  candidateStage: string;
+  approvals: ApprovalItem[];
   summary: ApprovalSummary;
 }
 
