@@ -48,7 +48,7 @@ export default function CandidateSupportPage() {
       {
         question: "How do I upload or re-upload a document?",
         answer:
-          "Open Documents from the sidebar, choose Upload or Re-upload next to the document, pick a PDF, JPG or PNG file, add an optional note for HR and select Submit for Review. Your file is pre-checked automatically and moves to Under Review until the HR/TA team verifies it.",
+          "Open Documents from the sidebar, choose Upload or Re-upload next to the document, pick a PDF, JPG or PNG file, add an optional note for HR and select Submit for Review. You can preview the selected file before submitting and open View to inspect the uploaded copy. A new version can be re-uploaded at any stage — even while Under Review or Verified — and it goes back to HR for review.",
       },
       {
         question: "What does “Action Needed” or “Re-upload Required” mean?",

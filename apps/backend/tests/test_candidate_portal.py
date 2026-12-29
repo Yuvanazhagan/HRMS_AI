@@ -119,11 +119,13 @@ def test_profile_validation_errors():
 
 
 def test_candidate_document_submission_rules():
+    # Candidates can upload or re-upload a new version at any active stage.
     assert candidate_document_submission("STAGED")[0] is True
     assert candidate_document_submission("CLARIFY")[0] is True
     assert candidate_document_submission("REJECTED")[0] is True
-    assert candidate_document_submission("REVIEW")[2] == 409
-    assert candidate_document_submission("VERIFIED")[2] == 409
+    assert candidate_document_submission("REVIEW")[0] is True
+    assert candidate_document_submission("VALIDATING")[0] is True
+    assert candidate_document_submission("VERIFIED")[0] is True
     assert candidate_document_submission("SUPERSEDED")[2] == 409
 
 
@@ -207,9 +209,26 @@ def test_candidate_workspace_profile_and_document_upload():
         assert result["candidate"]["status"] == "In Progress"
         assert result["candidate"]["stage"] == "Document Review"
 
-        # Re-submitting while under review is blocked (409).
-        again, error = wf_repo.submit_candidate_document(doc["id"], filename="again.pdf")
-        assert again is None and error[1] == 409
+        # Re-uploading while under review is allowed: creates a new version and sends it back to REVIEW.
+        again, error = wf_repo.submit_candidate_document(
+            doc["id"], filename="aadhaar-front-v2.pdf", note="Updated copy"
+        )
+        assert error is None and again is not None
+        assert again["document"]["status"] == "REVIEW"
+        assert again["document"]["version"] == 2
+        assert again["document"]["fileName"] == "aadhaar-front-v2.pdf"
+        assert again["document"]["candidateNote"] == "Updated copy"
+
+        # HR verifying the document, then candidate re-uploading a fresh version, bumps version again.
+        verified, verify_error = wf_repo.update_document(
+            doc["id"], "VERIFY", note=None, actor="Ravi"
+        )
+        assert verify_error is None and verified is not None
+        assert verified["document"]["status"] == "VERIFIED" and verified["document"]["version"] == 2
+        v3, v3_error = wf_repo.submit_candidate_document(doc["id"], filename="aadhaar-front-v3.pdf")
+        assert v3_error is None and v3 is not None
+        assert v3["document"]["status"] == "REVIEW" and v3["document"]["version"] == 3
+        assert v3["document"]["fileName"] == "aadhaar-front-v3.pdf"
 
         # Blank filename -> 400.
         blank, error = wf_repo.submit_candidate_document(workspace["documents"][1]["id"], "  ")
@@ -217,7 +236,8 @@ def test_candidate_workspace_profile_and_document_upload():
 
         workspace_after = wf_repo.get_candidate_workspace(cid)
         uploaded = next(d for d in workspace_after["documents"] if d["id"] == doc["id"])
-        assert uploaded["fileName"] == "aadhaar-front.pdf"
+        assert uploaded["fileName"] == "aadhaar-front-v3.pdf"
+        assert uploaded["version"] == 3
         assert workspace_after["documentSummary"]["inReview"] == 1
     finally:
         with connect(cand_repo.dsn) as conn, conn.cursor() as cur:

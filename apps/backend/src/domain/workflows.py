@@ -109,14 +109,15 @@ def stored_document_note(new_status: str, note: str | None) -> str | None:
 
 
 def candidate_document_submission(current_status: str) -> tuple[bool, str | None, int]:
-    """Return ``(allowed, error, http_status)`` for a candidate document upload."""
+    """Return ``(allowed, error, http_status)`` for a candidate document upload.
+
+    Candidates can submit a new file at any active stage — including while the
+    current version is under HR review or already verified. Re-uploading a
+    submitted document bumps its version and moves it back to REVIEW.
+    """
     current = str(current_status or "").strip().upper()
-    if current in {"STAGED", "CLARIFY", "REJECTED"}:
+    if current in {"STAGED", "CLARIFY", "REJECTED", "REVIEW", "VALIDATING", "VERIFIED"}:
         return True, None, 200
-    if current in {"REVIEW", "VALIDATING"}:
-        return False, "This document is already with HR for review.", 409
-    if current == "VERIFIED":
-        return False, "This document is already verified.", 409
     return False, f"Cannot submit a document that is currently {current}.", 409
 
 

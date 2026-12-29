@@ -408,6 +408,41 @@ def document_submit(req: func.HttpRequest) -> func.HttpResponse:
     return _json(public_result)
 
 
+@app.route(route="documents/{document_id}/file", methods=["GET"])
+def document_file(req: func.HttpRequest) -> func.HttpResponse:
+    """Stream the latest uploaded file for a document (HR document preview)."""
+    from src.adapters.storage.base import safe_filename
+
+    repo, error_response = _workspace_repo_or_error()
+    if error_response is not None:
+        return error_response
+
+    document_id = (req.route_params.get("document_id") or "").strip()
+    if not document_id:
+        return _json({"error": "document_id is required"}, 400)
+
+    try:
+        file_info, error = repo.get_document_file(document_id)
+    except Exception as exc:  # noqa: BLE001
+        return _json({"error": f"could not load document file: {exc}"}, 500)
+
+    if error:
+        return _json({"error": error[0]}, error[1])
+
+    filename = safe_filename(str(file_info.get("filename") or "document"))
+    headers = {
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return func.HttpResponse(
+        file_info["data"],
+        status_code=200,
+        mimetype=file_info.get("contentType") or "application/octet-stream",
+        headers=headers,
+    )
+
+
 # --------------------------------------------------------------------------- Approvals
 
 

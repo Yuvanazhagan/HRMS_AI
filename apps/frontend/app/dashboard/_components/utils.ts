@@ -460,3 +460,31 @@ export function isLowConfidenceDoc(doc: ReviewDocument): boolean {
   const value = getDocumentAgentConfidence(doc);
   return value !== null && value < 0.6;
 }
+
+/** Which validation engine produced this result: local rules or hybrid AI (with model names). */
+export function getValidationAgentSource(
+  validation?: DocumentValidationInfo | null,
+): string {
+  const agent = validation?.agent;
+  if (!agent) return "Local rules (no external AI)";
+  if (agent.mode && agent.mode !== "local-rules") {
+    const vision = validation?.ai?.visionModel || agent.models?.vision;
+    const validator = validation?.ai?.validationModel || agent.models?.validation;
+    if (vision && validator) {
+      return `${vision} (image reading) + ${validator} (validation)`;
+    }
+    return "Hybrid AI pre-check";
+  }
+  return "Local rules (no external AI)";
+}
+
+/** Shown when hybrid AI was configured but skipped/failed and local rules were used instead. */
+export function getValidationAiFallbackNote(
+  validation?: DocumentValidationInfo | null,
+): string | null {
+  const ai = validation?.ai;
+  if (!ai || ai.used) return null;
+  const reason = ai.error || ai.message;
+  if (!reason) return null;
+  return `AI step not used: ${reason}`;
+}

@@ -86,6 +86,28 @@ export interface ValidationAgentInfo {
   displayName?: string;
   version: string;
   mode?: string;
+  models?: { vision?: string; validation?: string } | null;
+}
+
+export interface ValidationAiField {
+  name: string;
+  value: string;
+  confidence: number;
+}
+
+export interface ValidationAiInfo {
+  used: boolean;
+  visionModel?: string;
+  validationModel?: string;
+  visionUsed?: boolean;
+  confidence?: number;
+  fields?: ValidationAiField[];
+  issues?: string[];
+  summary?: string;
+  error?: string;
+  message?: string;
+  reason?: string;
+  costUsd?: number;
 }
 
 export interface ValidationFileInfo {
@@ -113,6 +135,7 @@ export interface DocumentValidationInfo {
   reasons?: string[];
   file?: ValidationFileInfo;
   completedAt?: string;
+  ai?: ValidationAiInfo | null;
 }
 
 export interface ReviewDocument {

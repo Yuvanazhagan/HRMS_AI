@@ -7,6 +7,7 @@ import { useCandidatePortal } from "../../_components/CandidateContext";
 import type { ReviewDocument } from "../../../dashboard/_components/types";
 import { formatShortDate } from "../../../dashboard/_components/utils";
 import {
+  canCandidateReupload,
   canCandidateUpload,
   getDocumentStatusForCandidate,
   sortDocumentsForCandidate,
@@ -222,6 +223,8 @@ export default function CandidateDocumentsPage() {
               {filtered.map((doc) => {
                 const status = getDocumentStatusForCandidate(doc.status);
                 const canUpload = canCandidateUpload(doc);
+                const canReupload = canCandidateReupload(doc);
+                const canView = doc.status !== "STAGED" && Boolean(doc.fileName);
                 return (
                   <article key={doc.id} className="cp-doc-card">
                     <div className="cp-doc-card-head">
@@ -260,25 +263,28 @@ export default function CandidateDocumentsPage() {
                       <span className="cp-doc-updated">
                         {doc.updatedAt ? `Updated ${formatShortDate(doc.updatedAt)}` : ""}
                       </span>
-                      {canUpload ? (
-                        <button
-                          type="button"
-                          className="hr-btn hr-btn-primary hr-btn-sm"
-                          onClick={() => setActiveModal({ doc, mode: "upload" })}
-                        >
-                          <Icon name="upload" size={14} />
-                          {doc.status === "STAGED" ? "Upload" : "Re-upload"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="hr-btn hr-btn-ghost hr-btn-sm"
-                          onClick={() => setActiveModal({ doc, mode: "view" })}
-                        >
-                          <Icon name="eye" size={14} />
-                          View
-                        </button>
-                      )}
+                      <div className="cp-doc-card-actions">
+                        {canView && (
+                          <button
+                            type="button"
+                            className="hr-btn hr-btn-ghost hr-btn-sm"
+                            onClick={() => setActiveModal({ doc, mode: "view" })}
+                          >
+                            <Icon name="eye" size={14} />
+                            View
+                          </button>
+                        )}
+                        {(canUpload || canReupload) && (
+                          <button
+                            type="button"
+                            className="hr-btn hr-btn-primary hr-btn-sm"
+                            onClick={() => setActiveModal({ doc, mode: "upload" })}
+                          >
+                            <Icon name="upload" size={14} />
+                            {doc.status === "STAGED" ? "Upload" : "Re-upload"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );

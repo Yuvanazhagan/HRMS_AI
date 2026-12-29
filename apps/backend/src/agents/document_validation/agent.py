@@ -5,8 +5,11 @@ instructions + tool list + response schema + structured result) but runs fully
 in-process with deterministic local tools. No network call, API key or Azure
 resource is required, and there is no per-run cost.
 
-A future LLM/Foundry backend can be plugged in through the optional
-``analyzer`` hook on ``LocalDocumentValidationAgent`` without changing callers.
+An LLM backend (for example the OpenCode hybrid analyzer in ``hybrid.py``:
+Mistral Large 4 vision -> DeepSeek V4.1 Flash) can be plugged in through the
+optional ``analyzer`` hook on ``LocalDocumentValidationAgent`` without changing
+callers. The analyzer can refine uncertain local checks and add AI checks; it
+never overrides a deterministic pass/fail and never blocks an upload.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from src.agents.document_validation import scoring, tools
 
 AGENT_NAME = "techstar-doc-validation"
 AGENT_DISPLAY_NAME = "TechStar Document Validation Agent"
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
 AGENT_MODE = "local-rules"
 
 AGENT_INSTRUCTIONS = """You are the TechStar Preboarding document validation agent.
@@ -268,10 +271,41 @@ class LocalDocumentValidationAgent:
             ),
         ]
 
+        ai_meta: dict[str, Any] | None = None
+        agent_mode = AGENT_MODE
+        agent_models: dict[str, str] | None = None
         if self._analyzer is not None:
-            extra = self._analyzer(payload, info)
-            if isinstance(extra, dict) and isinstance(extra.get("checks"), list):
-                checks.extend(c for c in extra["checks"] if isinstance(c, dict))
+            try:
+                extra = self._analyzer(payload, info)
+            except Exception as exc:  # noqa: BLE001 - an AI analyzer must never block an upload
+                extra = {"checks": [], "ai": {"used": False, "error": f"analyzer failed: {exc}"[:300]}}
+            if isinstance(extra, dict):
+                for ai_check in extra.get("checks") or []:
+                    if not isinstance(ai_check, dict) or not ai_check.get("id"):
+                        continue
+                    existing_idx = next(
+                        (i for i, c in enumerate(checks) if c.get("id") == ai_check["id"]),
+                        None,
+                    )
+                    if existing_idx is None:
+                        checks.append(ai_check)
+                    elif checks[existing_idx].get("status") in ("warn", "skipped"):
+                        # AI refines an uncertain local check; deterministic pass/fail is kept.
+                        merged_check = dict(ai_check)
+                        merged_check["weight"] = checks[existing_idx].get(
+                            "weight", merged_check.get("weight", 0)
+                        )
+                        checks[existing_idx] = merged_check
+                if isinstance(extra.get("ai"), dict):
+                    ai_meta = extra["ai"]
+                if ai_meta and ai_meta.get("used"):
+                    agent_mode = str(extra.get("mode") or "hybrid-opencode")
+                    models = extra.get("models")
+                    agent_models = (
+                        {str(k): str(v) for k, v in models.items()}
+                        if isinstance(models, dict)
+                        else None
+                    )
 
         outcome = scoring.score_checks(checks)
 
@@ -287,13 +321,17 @@ class LocalDocumentValidationAgent:
             "height": info["height"],
         }
 
-        return {
-            "agent": {
-                "name": AGENT_NAME,
-                "displayName": AGENT_DISPLAY_NAME,
-                "version": AGENT_VERSION,
-                "mode": AGENT_MODE,
-            },
+        agent_payload: dict[str, Any] = {
+            "name": AGENT_NAME,
+            "displayName": AGENT_DISPLAY_NAME,
+            "version": AGENT_VERSION,
+            "mode": agent_mode,
+        }
+        if agent_models:
+            agent_payload["models"] = agent_models
+
+        result: dict[str, Any] = {
+            "agent": agent_payload,
             "score": outcome["score"],
             "band": outcome["band"],
             "bandLabel": outcome["bandLabel"],
@@ -305,3 +343,6 @@ class LocalDocumentValidationAgent:
             "file": file_summary,
             "completedAt": completed_at,
         }
+        if ai_meta is not None:
+            result["ai"] = ai_meta
+        return result

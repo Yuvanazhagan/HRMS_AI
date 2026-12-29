@@ -565,6 +565,13 @@ class PostgresWorkflowRepository:
             if not allowed:
                 return None, (error or "Document cannot be submitted", http_status)
 
+            # Re-uploading a document that was already submitted (under review,
+            # validating or verified) creates a new version and sends it back to HR.
+            current_status = str(row["status"] or "").strip().upper()
+            previous_version = int(row["version"] or 1)
+            is_resubmission = current_status in {"REVIEW", "VALIDATING", "VERIFIED"}
+            new_version = previous_version + (1 if is_resubmission else 0)
+
             cur.execute(
                 "select name, email, mobile, personal_info from candidates where id = %s",
                 (row["candidate_id"],),
@@ -673,6 +680,8 @@ class PostgresWorkflowRepository:
                             "file": result["file"],
                             "completedAt": result["completedAt"],
                             "storedFileId": stored_file_id,
+                            "models": result["agent"].get("models"),
+                            "ai": result.get("ai"),
                         }
                     ),
                 ),
@@ -699,7 +708,8 @@ class PostgresWorkflowRepository:
             cur.execute(
                 """
                 update documents
-                set status = 'REVIEW',
+                set version = %s,
+                    status = 'REVIEW',
                     review_note = null,
                     reviewed_by = null,
                     reviewed_at = null,
@@ -708,7 +718,12 @@ class PostgresWorkflowRepository:
                     updated_at = now()
                 where id = %s
                 """,
-                (round(result["score"] / 100, 4), Jsonb(upload_meta), document_id),
+                (
+                    new_version,
+                    round(result["score"] / 100, 4),
+                    Jsonb(upload_meta),
+                    document_id,
+                ),
             )
             candidate = _recompute_candidate_state(cur, row["candidate_id"])
             _audit(
@@ -718,9 +733,11 @@ class PostgresWorkflowRepository:
                 object_type="document",
                 object_id=document_id,
                 candidate_id=row["candidate_id"],
-                before={"status": row["status"]},
+                before={"status": row["status"], "version": previous_version},
                 after={
                     "status": "REVIEW",
+                    "version": new_version,
+                    "resubmission": is_resubmission,
                     "filename": clean_filename,
                     "validation": {
                         "runId": validation_summary["runId"],
@@ -736,6 +753,68 @@ class PostgresWorkflowRepository:
             "document": updated,
             "candidate": candidate,
             "validation": validation_summary,
+        }, None
+
+    # ---------------------------------------------------------------- document file preview
+    def get_document_file(
+        self, document_id: str, storage: Any | None = None
+    ) -> tuple[dict | None, tuple[str, int] | None]:
+        """Return the latest stored upload for a document (used by the HR preview)."""
+        with connect(self.dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                _SELECT_DOCS + " where d.id = %s and d.is_latest = true",
+                (document_id,),
+            )
+            if not cur.fetchone():
+                return None, ("Document not found", 404)
+            cur.execute(
+                """
+                select filename, content_type, blob_key, size_bytes, uploaded_at
+                from document_files
+                where document_id = %s and blob_key is not null
+                order by uploaded_at desc, id desc
+                limit 1
+                """,
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if not row or not row.get("blob_key"):
+            return None, ("No uploaded file is available for this document.", 404)
+
+        if storage is None:
+            from src.adapters.registry import get_storage
+
+            storage = get_storage()
+        try:
+            data = storage.get(row["blob_key"])
+        except FileNotFoundError:
+            return None, ("The uploaded file could not be found in storage.", 404)
+        except Exception as exc:  # noqa: BLE001 - surface a clean error to the API
+            return None, (f"Could not read the uploaded file: {exc}", 500)
+
+        filename = row.get("filename") or "document"
+        allowed_types = {"application/pdf", "image/png", "image/jpeg"}
+        declared = str(row.get("content_type") or "").split(";", 1)[0].strip().lower()
+        if declared in allowed_types:
+            content_type = declared
+        else:
+            lower = filename.lower()
+            if lower.endswith(".pdf"):
+                content_type = "application/pdf"
+            elif lower.endswith(".png"):
+                content_type = "image/png"
+            elif lower.endswith((".jpg", ".jpeg")):
+                content_type = "image/jpeg"
+            else:
+                content_type = "application/octet-stream"
+
+        return {
+            "documentId": document_id,
+            "filename": filename,
+            "contentType": content_type,
+            "sizeBytes": len(data),
+            "uploadedAt": _iso(row.get("uploaded_at")),
+            "data": data,
         }, None
 
     # ---------------------------------------------------------------- candidate profile

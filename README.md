@@ -4,7 +4,7 @@ A full-stack preboarding platform for **HR/TA teams** and **new hires (candidate
 
 - **HR/TA portal** — candidate pipeline, candidate-first Document Review with AI confidence badges, a 3-level approval chain, reports/CSV export and workspace settings.
 - **Candidate portal** — Candidate ID login, dashboard, profile, document upload, onboarding progress, support/FAQ and an AI Assistant preview.
-- **Local AI document validation agent** — a free, in-repo, rules-based validation agent (Foundry-style setup, no external AI service or API key) that pre-checks candidate uploads and shares a confidence score and detailed checks with HR.
+- **AI document validation agent** — deterministic local rules by default (free, no external AI); optional **hybrid mode** (`VALIDATION_MODE=hybrid` + OpenCode API key) reads document images with **Mistral Large 4**, validates the text with **DeepSeek V4.1 Flash**, and blends the AI confidence into the HR score. Falls back to local rules on any AI error.
 
 > **POC / demo note:** authentication is a local mock (any non-empty password works). It is not production auth yet.
 
@@ -183,7 +183,7 @@ Open <http://localhost:3000>. Next.js proxies `/api/*` to the backend at `http:/
 
 What to try:
 1. **Candidates** — view the seeded candidate(s) or create a candidate.
-2. **Document Review** — candidate-first list; click a candidate to open all their documents, click a document to review it. Each document shows the **Agent confidence** pill and the **AI Pre-Check** card (score, band, per-check results, suggested action). Use the **Low confidence** filter to triage.
+2. **Document Review** — candidate-first list; click a candidate to open all their documents, click a document to review it. Each document shows the **Agent confidence** pill, an **uploaded document preview** (image/PDF with "Open in new tab") and the **AI Pre-Check** card (score, band, per-check results, suggested action). Use the **Low confidence** filter to triage.
 3. **Approvals** — 3-level chain: Hiring Manager → Business Head → Vice President.
 4. **Reports / Settings** — summary, CSV export and persisted workspace settings.
 
@@ -196,7 +196,7 @@ What to try:
 What to try:
 1. **My Dashboard** — progress ring, joining date, checklist, required documents, onboarding timeline.
 2. **My Profile** — fill/edit personal, education, employment/PF, address and BGV consent; Save Draft or Submit Profile.
-3. **Documents** — upload a PDF/JPG/PNG (max 10 MB). The file is stored, the local validation agent runs automatically, and the document moves to **Under Review** for HR.
+3. **Documents** — upload a PDF/JPG/PNG (max 10 MB); the selected file can be previewed before submitting. After upload, open **View** to see the uploaded document preview (image/PDF) and details. You can **Re-upload** a new version at any time (even while Under Review or Verified) — the version increments and the document returns to Under Review for HR. The local validation agent runs automatically on every upload.
 4. **Onboarding Progress / Support** — journey timeline, approvals snapshot, FAQ search, HR contact and AI Assistant preview.
 
 > **Privacy:** AI confidence scores and validation checks are **HR-only**. The candidate portal API strips `validation` and `agentConfidence` fields from candidate responses; candidates only see status such as “Under Review”.
@@ -238,18 +238,27 @@ HRMS_AI/
 
 ---
 
-## 7. Local AI document validation agent
+## 7. AI document validation agent
 
-When a candidate submits a document, the backend runs a local, deterministic validation agent — **no Azure/OpenAI key, no network call, no per-run cost**.
+When a candidate submits a document, the backend runs a validation agent. Choose the mode with `VALIDATION_MODE` in `apps/backend/.env`:
 
-- **Code:** `apps/backend/src/agents/document_validation/`
-  - `agent.py` — versioned `AGENT_SPEC` (instructions, tools, response schema) and `LocalDocumentValidationAgent` (with an optional future `analyzer` hook).
+- **`local` (default)** — deterministic local rules only: no external AI service or API key, no network call, no per-run cost.
+- **`hybrid`** — adds AI via the **OpenCode API** (needs `OPENCODE_API_KEY`: an `oc_sk_...` Console key with *Models only* permission; a service-account key is best for a shared backend):
+  1. **Image reading — Mistral Large 4** reads JPG/PNG uploads to text. PDFs with embedded text reuse the local extraction (no vision call); scanned PDFs without text need a JPG/PNG for AI reading.
+  2. **Validation — DeepSeek V4.1 Flash** validates the text against the document type and candidate name and returns strict JSON (extracted fields, issues, overall confidence).
+  3. **Scoring** — the AI checks refine local `warn`/`skipped` checks (for example an image the local parser cannot read) and add an **AI content validation** check (weight 25, credit = AI confidence). AI confidence below 85% caps the overall band at **Medium**, below 60% caps it at **Low**. Deterministic failures (duplicate file, candidate name mismatch, wrong file format) are **never** overridden. Any API error declines gracefully to local rules and the HR card shows `AI step not used: …`.
+
+- **Code:** `apps/backend/src/agents/document_validation/` + `apps/backend/src/adapters/ai/opencode.py`
+  - `agent.py` — versioned `AGENT_SPEC` (instructions, tools, response schema) and `LocalDocumentValidationAgent` (with the `analyzer` hook used by hybrid mode).
+  - `hybrid.py` — `OpenCodeHybridAnalyzer`: orchestrates vision → validation → check refinement/normalisation and records `ai` metadata (models, fields, issues, cost).
   - `tools.py` — file signature/format detection, PDF text extraction, image dimensions/quality, document-type content checks (PAN format, Aadhaar digits, photo rules, keyword checks), candidate-name match, duplicate-file hash check.
-  - `scoring.py` — weighted 0–100 confidence score; bands **High ≥ 85**, **Medium 60–84**, **Low < 60**; suggested HR action; guardrails (format failure caps to Low, duplicate caps to Medium).
-- **Checks:** file received, file format, readability & quality, document content, candidate match, duplicate check (weights total 100; skipped checks are re-normalised).
-- **What happens on upload:** file bytes are stored via storage adapter + `document_files`; the agent runs; results are saved in `document_validation_runs`, `documents.validation_summary` and `documents.agent_confidence` (0–1, matches the HR confidence pill); document moves to `REVIEW`.
+  - `scoring.py` — weighted 0–100 confidence score; bands **High ≥ 85**, **Medium 60–84**, **Low < 60**; suggested HR action; guardrails: a **candidate name mismatch** or **duplicate file** forces confidence to **0% (Low → request clarification/re-upload)**, and a file-format failure caps to Low. Images without readable text are flagged for manual verification.
+- **Checks:** file received, file format, readability & quality, document content, candidate match, duplicate check (weights total 100; skipped checks are re-normalised); hybrid mode adds **AI content validation** (weight 25).
+- **What happens on upload:** file bytes are stored via storage adapter + `document_files`; the agent runs; results are saved in `document_validation_runs`, `documents.validation_summary` and `documents.agent_confidence` (0–1, matches the HR confidence pill); document moves to `REVIEW`. Re-uploading from `REVIEW`, `VALIDATING` or `VERIFIED` creates a new version (`version + 1`), keeps earlier upload history in `document_files`, and sends the document back to `REVIEW`.
 - **Low confidence stays in `REVIEW`** and is flagged for manual HR review in the HR dashboard (Low confidence filter + AI Pre-Check card). The agent **never verifies** a document — HR/TA makes the final decision.
 - **Upload limits:** PDF, JPG or PNG up to 10 MB. Stored under `apps/backend/data/store` when `STORAGE=local`.
+
+> **Privacy:** hybrid mode sends candidate document content (images or extracted text, candidate name) to the OpenCode API (Mistral Large 4 / DeepSeek V4.1 Flash). AI confidence, extracted fields and checks are **HR-only** — candidate-facing endpoints strip `validation`, `ai` and `agentConfidence`. Enable hybrid mode only after your data-handling/DPDP sign-off.
 
 ---
 
@@ -270,6 +279,12 @@ All backend configuration lives in `apps/backend/.env` (see `.env.example`):
 | `SMTP_USER` / `SMTP_PASSWORD` | _(empty)_ | SMTP credentials for real email |
 | `SMTP_FROM` | `preboarding@local.test` | Sender address |
 | `SMTP_TLS` / `SMTP_SSL` | `false` | `true` for STARTTLS (587) / implicit TLS (465) |
+| `VALIDATION_MODE` | `local` | `local` rules only, or `hybrid` AI pre-check via the OpenCode API |
+| `OPENCODE_API_KEY` | _(empty)_ | OpenCode Console API key (`oc_sk_...`, Models only); required for hybrid mode — keep in `.env`/Key Vault, never commit |
+| `OPENCODE_BASE_URL` | `https://opencode.ai/inference/openai/v1` | OpenCode OpenAI-compatible inference base URL |
+| `OPENCODE_VISION_MODEL` | `mistral-large-4` | Image-reading model (hybrid mode) |
+| `OPENCODE_VALIDATION_MODEL` | `deepseek-v4.1-flash` | Text validation + confidence model (hybrid mode) |
+| `OPENCODE_TIMEOUT_SECONDS` | `90` | Per-call timeout for OpenCode API requests |
 
 Frontend: no `.env` is required. `BACKEND_URL` (optional) overrides the Next.js `/api/*` proxy target (default `http://localhost:7071`).
 
@@ -319,6 +334,7 @@ Backend routes live in `apps/backend/src/functions/app.py` and are proxied by th
 | GET | `/api/documents` | HR Document Review queue (includes `validation`, `agentConfidence`) |
 | PATCH | `/api/documents/{id}` | HR action: `MARK_RECEIVED`, `VERIFY`, `REQUEST_CLARIFICATION`, `REJECT`, `REOPEN` |
 | POST | `/api/documents/{id}/submit` | Candidate upload (`multipart/form-data` file + `note` + `actor`, or JSON); stores file, runs local agent, moves to `REVIEW` |
+| GET | `/api/documents/{id}/file` | HR preview: streams the latest uploaded PDF/JPG/PNG inline |
 | GET | `/api/approvals` | Approval queue + 3-level plan |
 | PATCH | `/api/approvals/{id}` | `APPROVE`, `REJECT`, `RETURN`, `REOPEN` |
 | GET / PUT / PATCH | `/api/settings` | HR/TA workspace settings |
@@ -374,5 +390,5 @@ npm run build
 
 - Auth is a local demo mock (any non-empty password); replace with Entra ID / Entra External ID for production.
 - Candidate AI Assistant is a **UI preview** using live preboarding data — a real AI backend is not connected yet.
-- The HR document validation agent is local rules-based (no LLM). The `LocalDocumentValidationAgent` class has an optional `analyzer` hook for plugging in a future LLM/Foundry backend.
+- The HR document validation agent runs local rules by default; hybrid mode (Mistral Large 4 image reading + DeepSeek V4.1 Flash validation via the OpenCode API) is opt-in with `VALIDATION_MODE=hybrid`. Scanned PDFs without embedded text still need a JPG/PNG for AI reading (no PDF rasteriser yet).
 - Local `.env`, `local.settings.json`, uploaded files and `node_modules` are git-ignored — never commit secrets.

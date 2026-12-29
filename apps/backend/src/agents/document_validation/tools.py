@@ -505,20 +505,37 @@ def match_candidate(
     full_name = " ".join(tokens)
     clean_filename = re.sub(r"[^a-z0-9]+", " ", str(filename or "").lower())
     text_lower = (info.get("text") or "").lower()
-    haystack = f"{clean_filename} {text_lower}"
+    display_name = str(candidate_name or "").strip() or full_name.title()
 
     def token_in(token: str, hay: str) -> bool:
         return re.search(rf"\b{re.escape(token)}\b", hay) is not None
 
-    if full_name in haystack or all(token_in(t, haystack) for t in tokens):
-        return "pass", "Candidate name matches the uploaded filename / document text."
-
-    found = [t for t in tokens if token_in(t, haystack)]
+    # Prefer the document text when it is readable: a name printed in the file
+    # is stronger evidence than the filename chosen by the candidate.
     if text_lower:
-        if found:
-            return "warn", f"Only part of the candidate name ({', '.join(found)}) matched the document — verify manually."
-        return "warn", "Candidate name was not found in the extracted document text — verify manually."
+        if full_name in text_lower or all(token_in(t, text_lower) for t in tokens):
+            return "pass", "Candidate name matches the extracted document text."
+        found_in_text = [t for t in tokens if token_in(t, text_lower)]
+        if found_in_text:
+            return (
+                "fail",
+                f"Candidate name mismatch — document text only mentions "
+                f"'{', '.join(t.title() for t in found_in_text)}', expected '{display_name}'.",
+            )
+        return (
+            "fail",
+            f"Candidate name mismatch — '{display_name}' was not found in the document text.",
+        )
 
-    if found:
-        return "warn", f"Only part of the candidate name appears in the filename — verify manually."
+    # No readable text (image / scanned PDF without OCR): fall back to filename.
+    if full_name in clean_filename or all(token_in(t, clean_filename) for t in tokens):
+        return "pass", "Candidate name matches the uploaded filename (content not parsed locally)."
+    found_in_filename = [t for t in tokens if token_in(t, clean_filename)]
+    if found_in_filename:
+        return (
+            "warn",
+            "Filename only mentions "
+            f"'{', '.join(t.title() for t in found_in_filename)}' — candidate name could not be "
+            "fully confirmed from the image/scanned content. Verify manually.",
+        )
     return "skipped", "Candidate name could not be checked without readable text or a matching filename."

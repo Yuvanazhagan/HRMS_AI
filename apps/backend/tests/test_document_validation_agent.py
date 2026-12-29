@@ -164,16 +164,35 @@ def test_agent_image_without_text_renormalises_skipped_checks():
     assert result["band"] == "MEDIUM"
 
 
-def test_agent_aadhaar_text_and_mismatched_name():
+def test_agent_aadhaar_text_and_mismatched_name_sets_zero():
     pdf = _pdf_bytes("Some Other Person Aadhaar 1234 5678 9012 address proof")
     result = _run("aadhaar", "scan.pdf", pdf, candidate_name="Priya Raghavan")
     assert _check(result, "document_type_match")["status"] == "pass"
-    assert _check(result, "candidate_match")["status"] == "warn"
-    assert "not found" in _check(result, "candidate_match")["message"]
-    assert result["band"] in ("MEDIUM", "HIGH")
+    assert _check(result, "candidate_match")["status"] == "fail"
+    assert "mismatch" in _check(result, "candidate_match")["message"].lower()
+    # Even though other checks pass, a candidate name mismatch drops confidence to 0.
+    assert result["score"] == 0
+    assert result["band"] == "LOW"
+    assert result["verdict"] == "LIKELY_CLARIFY"
+    assert result["suggestedAction"] == "REQUEST_CLARIFICATION"
+    assert "critical pre-check failed" in result["summary"]
 
 
-def test_agent_duplicate_hash_is_flagged():
+def test_agent_pan_pdf_of_other_person_sets_zero():
+    pdf = _pdf_bytes("Arun Kumar PAN Card ABCDE1234F")
+    result = _run("pan_card", "arun-pan.pdf", pdf, candidate_name="Priya Raghavan")
+    assert _check(result, "document_type_match")["status"] == "pass"
+    assert _check(result, "candidate_match")["status"] == "fail"
+    assert "Candidate name mismatch" in _check(result, "candidate_match")["message"]
+    # Raw weighted score would be 80 (MEDIUM) but identity mismatch forces 0 / Low.
+    assert result["score"] == 0
+    assert result["band"] == "LOW"
+    assert result["verdict"] == "LIKELY_CLARIFY"
+    assert result["suggestedAction"] == "REQUEST_CLARIFICATION"
+    assert any("Candidate name mismatch" in r for r in result["reasons"])
+
+
+def test_agent_duplicate_hash_is_flagged_and_sets_zero():
     pdf = _pdf_bytes("Priya Raghavan PAN Card ABCDE1234F")
     digest = hashlib.sha256(pdf).hexdigest()
     result = _run("aadhaar", "priya-aadhaar.pdf", pdf, duplicate_labels={digest: "PAN Card"})
@@ -181,16 +200,21 @@ def test_agent_duplicate_hash_is_flagged():
     assert "Duplicate file" in _check(result, "duplicate_check")["message"]
     assert "PAN Card" in _check(result, "duplicate_check")["message"]
     assert any("Duplicate file" in r for r in result["reasons"])
-    assert result["band"] == "MEDIUM"  # duplicate failures are capped below HIGH
+    assert result["score"] == 0
+    assert result["band"] == "LOW"
+    assert result["verdict"] == "LIKELY_CLARIFY"
+    assert result["suggestedAction"] == "REQUEST_CLARIFICATION"
 
 
-def test_agent_duplicate_cap_on_otherwise_valid_file():
+def test_agent_duplicate_forces_zero_on_otherwise_valid_file():
     pdf = _pdf_bytes("Priya Raghavan Aadhaar 1234 5678 9012")
     digest = hashlib.sha256(pdf).hexdigest()
     result = _run("aadhaar", "priya-aadhaar.pdf", pdf, duplicate_labels={digest: "Resume / CV"})
-    # Raw weighted score would be 90 (HIGH) but a duplicate must stay in HR review.
-    assert result["score"] == 69
-    assert result["band"] == "MEDIUM" and result["verdict"] == "HR_REVIEW"
+    # Raw weighted score would be 90 (HIGH) but a duplicate proves re-use -> 0 / Low.
+    assert result["score"] == 0
+    assert result["band"] == "LOW" and result["verdict"] == "LIKELY_CLARIFY"
+    assert result["suggestedAction"] == "REQUEST_CLARIFICATION"
+    assert "Duplicate file" in result["summary"] and "0%" in result["summary"]
 
 
 def test_agent_missing_file_is_low_confidence_but_not_an_error():
@@ -376,6 +400,64 @@ def test_candidate_submit_route_forwards_file_and_strips_validation(monkeypatch)
     assert payload["document"]["status"] == "REVIEW"
 
 
+def test_document_file_route_streams_preview_with_safe_headers(monkeypatch):
+    import azure.functions as func
+
+    from src.functions import app as app_module
+
+    pdf = _pdf_bytes("Priya Raghavan PAN Card ABCDE1234F")
+
+    class FakeRepo:
+        def get_document_file(self, document_id):
+            assert document_id == "doc-123"
+            return {
+                "documentId": document_id,
+                "filename": "priya pan.pdf",
+                "contentType": "application/pdf",
+                "sizeBytes": len(pdf),
+                "data": pdf,
+            }, None
+
+    monkeypatch.setattr(app_module, "get_workflow_repo", lambda: FakeRepo())
+    req = func.HttpRequest(
+        method="GET",
+        url="http://localhost/api/documents/doc-123/file",
+        headers={},
+        route_params={"document_id": "doc-123"},
+        body=b"",
+    )
+    response = app_module.document_file(req)
+    assert response.status_code == 200
+    assert response.mimetype == "application/pdf"
+    assert response.get_body() == pdf
+    headers = {k.lower(): v for k, v in response.headers.items()}
+    assert headers.get("content-disposition") == 'inline; filename="priya_pan.pdf"'
+    assert headers.get("x-content-type-options") == "nosniff"
+    assert headers.get("cache-control") == "no-store"
+
+
+def test_document_file_route_returns_404_when_missing(monkeypatch):
+    import azure.functions as func
+
+    from src.functions import app as app_module
+
+    class FakeRepo:
+        def get_document_file(self, document_id):
+            return None, ("No uploaded file is available for this document.", 404)
+
+    monkeypatch.setattr(app_module, "get_workflow_repo", lambda: FakeRepo())
+    req = func.HttpRequest(
+        method="GET",
+        url="http://localhost/api/documents/doc-404/file",
+        headers={},
+        route_params={"document_id": "doc-404"},
+        body=b"",
+    )
+    response = app_module.document_file(req)
+    assert response.status_code == 404
+    assert "No uploaded file" in json.loads(response.get_body())["error"]
+
+
 # --------------------------------------------------------------------------- repository integration
 
 
@@ -433,6 +515,15 @@ def test_submission_runs_agent_and_shares_score_with_hr_only(tmp_path: Path):
         assert len(validation["checks"]) == 6
         assert validation["agent"]["mode"] == "local-rules"
 
+        # HR preview endpoint data comes from the latest stored file.
+        file_info, file_error = wf_repo.get_document_file(pan["id"], storage=store)
+        assert file_error is None and file_info is not None
+        assert file_info["filename"] == "agent-pan.pdf"
+        assert file_info["contentType"] == "application/pdf"
+        assert file_info["data"] == pdf and file_info["sizeBytes"] == len(pdf)
+        missing_file, missing_error = wf_repo.get_document_file("no-such-doc", storage=store)
+        assert missing_file is None and missing_error is not None and missing_error[1] == 404
+
         # File bytes + run persisted.
         digest = hashlib.sha256(pdf).hexdigest()
         with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
@@ -480,7 +571,9 @@ def test_submission_runs_agent_and_shares_score_with_hr_only(tmp_path: Path):
         dup_checks = {c["id"]: c for c in dup_result["validation"]["checks"]}
         assert dup_checks["duplicate_check"]["status"] == "fail"
         assert "PAN Card" in dup_checks["duplicate_check"]["message"]
-        assert dup_result["validation"]["band"] in ("LOW", "MEDIUM")
+        assert dup_result["validation"]["score"] == 0
+        assert dup_result["validation"]["band"] == "LOW"
+        assert dup_result["validation"]["verdict"] == "LIKELY_CLARIFY"
 
         # Metadata-only (legacy) submission still moves to REVIEW with a low-confidence flag.
         legacy_result, legacy_error = wf_repo.submit_candidate_document(
@@ -496,10 +589,57 @@ def test_submission_runs_agent_and_shares_score_with_hr_only(tmp_path: Path):
             cur.execute("select count(*) as c from document_files where document_id = %s", (edu["id"],))
             assert int(cur.fetchone()["c"]) == 0
         conn.close()
+        no_file, no_file_error = wf_repo.get_document_file(edu["id"], storage=store)
+        assert no_file is None and no_file_error is not None and no_file_error[1] == 404
 
-        # Re-submitting while under review is still blocked.
-        again, error = wf_repo.submit_candidate_document(pan["id"], filename="again.pdf", file_bytes=pdf, storage=store)
-        assert again is None and error is not None and error[1] == 409
+        # Re-uploading while under review is allowed: new version, re-validated, preview uses latest file.
+        pdf_v2 = _pdf_bytes("Agent Test Candidate PAN Card ZZZZZ9999Z")
+        again, error = wf_repo.submit_candidate_document(
+            pan["id"],
+            filename="agent-pan-v2.pdf",
+            note="Corrected PAN copy",
+            file_bytes=pdf_v2,
+            content_type="application/pdf",
+            storage=store,
+        )
+        assert error is None and again is not None
+        assert again["document"]["status"] == "REVIEW"
+        assert again["document"]["version"] == 2
+        assert again["document"]["fileName"] == "agent-pan-v2.pdf"
+        assert again["validation"]["score"] == 100 and again["validation"]["band"] == "HIGH"
+        latest_file, latest_error = wf_repo.get_document_file(pan["id"], storage=store)
+        assert latest_error is None and latest_file is not None
+        assert latest_file["filename"] == "agent-pan-v2.pdf" and latest_file["data"] == pdf_v2
+        with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
+            cur.execute("select count(*) as c from document_files where document_id = %s", (pan["id"],))
+            assert int(cur.fetchone()["c"]) == 2  # old + new upload history kept
+            cur.execute("select count(*) as c from document_validation_runs where document_id = %s", (pan["id"],))
+            assert int(cur.fetchone()["c"]) == 2
+        conn.close()
+
+        # HR verifies v2; candidate re-uploads again from VERIFIED -> v3 back to REVIEW.
+        verified, verify_error = wf_repo.update_document(
+            pan["id"], "VERIFY", note=None, actor="Ravi"
+        )
+        assert verify_error is None and verified is not None
+        assert verified["document"]["status"] == "VERIFIED" and verified["document"]["version"] == 2
+        pdf_v3 = _pdf_bytes("Agent Test Candidate PAN Card YYYYY8888Y")
+        reuploaded, reupload_error = wf_repo.submit_candidate_document(
+            pan["id"],
+            filename="agent-pan-v3.pdf",
+            note="Latest PAN copy",
+            file_bytes=pdf_v3,
+            content_type="application/pdf",
+            storage=store,
+        )
+        assert reupload_error is None and reuploaded is not None
+        assert reuploaded["document"]["status"] == "REVIEW"
+        assert reuploaded["document"]["version"] == 3
+        assert reuploaded["document"]["fileName"] == "agent-pan-v3.pdf"
+        assert reuploaded["candidate"]["stage"] == "Document Review"
+        latest_file_v3, latest_error_v3 = wf_repo.get_document_file(pan["id"], storage=store)
+        assert latest_error_v3 is None and latest_file_v3 is not None
+        assert latest_file_v3["filename"] == "agent-pan-v3.pdf" and latest_file_v3["data"] == pdf_v3
     finally:
         with connect(cand_repo.dsn) as conn, conn.cursor() as cur:
             cur.execute("delete from candidates where id = %s", (cid,))

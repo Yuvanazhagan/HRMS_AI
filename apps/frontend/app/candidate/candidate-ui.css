@@ -2745,3 +2745,40 @@
     padding-bottom: 84px;
   }
 }
+/* Candidate document card actions + preview fallback */
+.cp-doc-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cp-doc-card-foot {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cp-preview-fallback {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed #d6e2d2;
+  border-radius: 10px;
+  background: #ffffff;
+  font-size: 12.5px;
+  color: #6b7b6f;
+  line-height: 1.45;
+}
+
+.cp-preview-fallback svg {
+  flex: none;
+  margin-top: 1px;
+  color: #5f8f55;
+}
+
+.cp-file-preview {
+  margin-top: 12px;
+}

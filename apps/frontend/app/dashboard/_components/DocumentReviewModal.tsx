@@ -9,6 +9,8 @@ import {
   getDocumentAgentConfidence,
   getDocumentStatusDisplay,
   getValidationActionLabel,
+  getValidationAgentSource,
+  getValidationAiFallbackNote,
   getValidationBandLabel,
   getValidationTone,
 } from "./utils";
@@ -68,6 +70,17 @@ function actionsForStatus(status: string): ActionConfig[] {
   }
 }
 
+function getPreviewKind(doc: ReviewDocument): "image" | "pdf" | null {
+  if (!doc.fileName || !doc.validation) return null;
+  const kind = (doc.validation.file?.kind || "").toLowerCase();
+  const format = (doc.validation.file?.format || "").toLowerCase();
+  if (kind === "pdf" || format === "pdf") return "pdf";
+  if (kind === "image" || format === "png" || format === "jpeg" || format === "jpg") {
+    return "image";
+  }
+  return null;
+}
+
 interface DocumentReviewModalProps {
   doc: ReviewDocument;
   onClose: () => void;
@@ -85,6 +98,9 @@ export function DocumentReviewModal({
 
   const status = getDocumentStatusDisplay(doc.status);
   const confidence = getAgentConfidenceDisplay(getDocumentAgentConfidence(doc));
+  const previewKind = getPreviewKind(doc);
+  const previewUrl = `/api/documents/${encodeURIComponent(doc.id)}/file`;
+  const aiNote = getValidationAiFallbackNote(doc.validation);
   const actions = actionsForStatus(doc.status);
 
   useEffect(() => {
@@ -220,6 +236,48 @@ export function DocumentReviewModal({
           </div>
         )}
 
+        {previewKind && (
+          <section className="hr-doc-preview" aria-label="Uploaded document preview">
+            <div className="hr-doc-preview-head">
+              <span>
+                <Icon name="file-text" size={15} />
+                Document Preview
+              </span>
+              <a
+                className="hr-doc-preview-open"
+                href={previewUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open in new tab
+                <Icon name="arrow-up-right" size={14} />
+              </a>
+            </div>
+            {previewKind === "image" ? (
+              <a
+                className="hr-doc-preview-media"
+                href={previewUrl}
+                target="_blank"
+                rel="noreferrer"
+                title="Open full image in a new tab"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewUrl}
+                  alt={`Uploaded ${doc.docLabel} preview`}
+                  loading="eager"
+                />
+              </a>
+            ) : (
+              <iframe
+                className="hr-doc-preview-frame"
+                src={previewUrl}
+                title={`Uploaded ${doc.docLabel} preview`}
+              />
+            )}
+          </section>
+        )}
+
         {doc.validation ? (
           <section
             className={`hr-ai-card tone-${getValidationTone(doc.validation.band)}`}
@@ -235,7 +293,8 @@ export function DocumentReviewModal({
                   {doc.validation.agent?.displayName ||
                     doc.validation.agent?.name ||
                     "Local Validation Agent"}{" "}
-                  · v{doc.validation.agent?.version || "1.0.0"} · Local rules (no external AI)
+                  · v{doc.validation.agent?.version || "1.1.0"} ·{" "}
+                  {getValidationAgentSource(doc.validation)}
                 </span>
               </div>
               <div className={`hr-ai-score tone-${getValidationTone(doc.validation.band)}`}>
@@ -263,6 +322,8 @@ export function DocumentReviewModal({
             {doc.validation.summary && (
               <p className="hr-ai-summary">{doc.validation.summary}</p>
             )}
+
+            {aiNote && <p className="hr-ai-ai-note">{aiNote}</p>}
 
             {doc.validation.checks.length > 0 && (
               <ul className="hr-ai-checks">

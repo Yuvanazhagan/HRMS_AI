@@ -324,13 +324,13 @@ export function getDocumentStatusForCandidate(status: string): {
       return {
         label: "Under Review",
         tone: "progress",
-        hint: "Your submission is with the HR/TA team for review.",
+        hint: "Your submission is with the HR/TA team for review. You can re-upload a new version anytime.",
       };
     case "VERIFIED":
       return {
         label: "Verified",
         tone: "approved",
-        hint: "Verified by the HR/TA team.",
+        hint: "Verified by the HR/TA team. Re-upload a new version if the document has changed.",
       };
     case "CLARIFY":
       return {
@@ -353,6 +353,11 @@ export function getDocumentStatusForCandidate(status: string): {
 
 export function canCandidateUpload(doc: ReviewDocument): boolean {
   return doc.status === "STAGED" || doc.status === "CLARIFY" || doc.status === "REJECTED";
+}
+
+/** Candidates can upload a new version while a submission is under review or already verified. */
+export function canCandidateReupload(doc: ReviewDocument): boolean {
+  return doc.status === "REVIEW" || doc.status === "VALIDATING" || doc.status === "VERIFIED";
 }
 
 const DOC_PRIORITY: Record<string, number> = {
