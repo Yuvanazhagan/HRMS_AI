@@ -2,24 +2,35 @@
 
 Python **Azure Functions v2** backend for the preboarding platform.
 
-**Status:** PostgreSQL schema + seed, local file storage, mock HR/candidate login,
-create/list/get candidates, dashboard stats, welcome email via SMTP on candidate
-creation, plus persisted **Document Review**, **Approvals**, **Reports** and
-**Settings** workflows.
+**Status:** PostgreSQL schema + seed, local/Azure file storage, mock HR/candidate
+login, candidate portal APIs (workspace, profile, document upload), HR/TA
+**Document Review** with a **local document validation agent** (confidence score +
+checks), 3-level **Approvals**, **Reports** and **Settings**.
+
+> New to the project? The repository root [README](../../README.md) has the
+> full-stack quick start (`start-dev.cmd`), prerequisites, demo logins and
+> troubleshooting. The steps below are for backend-only development.
 
 ## Run locally
 
-Prerequisites: Python 3.11 (or a `.venv` under `apps/backend` created from
-`requirements.txt`, e.g. Python 3.12), Docker Desktop, Azure Functions Core Tools v4, Azurite.
+Prerequisites: Python 3.11 (preferred; a `.venv` under `apps/backend` created from
+`requirements.txt` is auto-detected, e.g. Python 3.11/3.12), Docker Desktop,
+Azure Functions Core Tools v4 (`npm i -g azure-functions-core-tools@4`), and
+`azurite` (`npm i -g azurite`) only if you start the backend with `scripts\dev.ps1`
+(the root `start-dev.cmd` uses the Azurite container from Docker instead).
 
 ```powershell
 cd apps\backend
+py -3.11 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 docker compose up -d          # postgres (host port 5433), azurite, mailpit
 copy .env.example .env
-python scripts\db_init.py     # apply db/migrations + db/seed
-python -m pytest -q
+.venv\Scripts\python.exe scripts\db_init.py   # apply db/migrations + db/seed
+.venv\Scripts\python.exe -m pytest -q
 .\scripts\dev.ps1             # starts Azurite (if needed) + Functions host on :7071
 ```
+
+Without a `.venv`, replace `.venv\Scripts\python.exe` with `py -3.11` (or `python`).
 
 Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
 5432), Azurite `10000-10002`, Mailpit UI `8025` / SMTP `1025`.
@@ -33,10 +44,13 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
 | GET | `/api/candidates` | list candidates (newest first) |
 | POST | `/api/candidates` | create candidate → sends welcome email; returns `201` + candidate + `welcomeEmail` status |
 | GET | `/api/candidates/{id}` | one candidate by TEMP ID (includes document/approval counters) |
+| GET | `/api/candidates/{id}/workspace` | candidate portal documents + approvals (HR-only AI fields stripped) |
+| PUT / PATCH | `/api/candidates/{id}/profile` | save candidate profile into `candidates.personal_info` (Draft / Submitted validation) |
 | GET | `/api/dashboard/stats` | counts by status and stage |
-| GET | `/api/documents` | document review queue + status summary (`?status=`, `?search=`) |
-| PATCH | `/api/documents/{document_id}` | review action `{action, note?, actor?}` — `MARK_RECEIVED`, `VERIFY`, `REQUEST_CLARIFICATION`, `REJECT`, `REOPEN` |
-| GET | `/api/approvals` | approval steps + summary (`?status=`, `?search=`) |
+| GET | `/api/documents` | HR document review queue + status summary (`?status=`, `?search=`); includes `validation` and `agentConfidence` |
+| PATCH | `/api/documents/{document_id}` | HR review action `{action, note?, actor?}` — `MARK_RECEIVED`, `VERIFY`, `REQUEST_CLARIFICATION`, `REJECT`, `REOPEN` |
+| POST | `/api/documents/{document_id}/submit` | candidate upload: `multipart/form-data` (`file`, `note?`, `actor?`) or JSON (`filename`, `fileBase64?`, `contentType?`, `note?`, `actor?`); stores file, runs local validation agent, moves `STAGED\|CLARIFY\|REJECTED -> REVIEW`; response strips AI fields |
+| GET | `/api/approvals` | approval steps + summary + 3-level plan (`?status=`, `?search=`) |
 | PATCH | `/api/approvals/{approval_id}` | decision `{action, comment?, actor?}` — `APPROVE`, `REJECT`, `RETURN`, `REOPEN` |
 | GET | `/api/settings` | persisted HR/TA workspace settings + defaults |
 | PUT | `/api/settings` | validate + persist settings (partial updates allowed) |
@@ -57,9 +71,24 @@ Ports: Functions `7071`, Postgres `5433` (local Windows PostgreSQL service owns
   migrated to the 3-level chain by `004_approval_chain.sql`; the seeded
   `TS-DEMO2345` candidate starts with mixed documents and level 1 approved.
 - Settings are stored in the singleton `hr_settings` row and persist across users.
-- Each document row has an optional `agent_confidence` (0–1) column for the planned
-  AI validation agent; `GET /api/documents` exposes it as `agentConfidence`
-  (`null` until the agent writes a score).
+- Candidate self-service: `GET /api/candidates/{id}/workspace` and `PUT/PATCH
+  /api/candidates/{id}/profile` power the candidate portal. Submitted documents
+  are uploaded with their real file bytes to storage (`document_files`).
+- **Local document validation agent** (`src/agents/document_validation/`): runs
+  automatically on candidate document submit with no external AI service or API
+  key. It checks file signature/format, readability, document-type content,
+  candidate match and duplicate hash, returning a 0–100 score, band
+  (High ≥ 85 / Medium 60–84 / Low < 60), per-check reasons and a suggested HR
+  action (format failure caps to Low; duplicate caps to Medium). Runs are saved
+  in `document_validation_runs` and summarised in `documents.validation_summary`.
+  The score is also written to `documents.agent_confidence` (0–1) and exposed by
+  HR endpoints as `agentConfidence` + `validation`; candidate-facing endpoints
+  strip both fields. Low-confidence submissions stay in `REVIEW` for manual HR
+  review — the agent never verifies documents; HR/TA makes the final decision.
+  Files must be PDF/JPG/PNG up to 10 MB. `LocalDocumentValidationAgent` accepts
+  an optional `analyzer` hook for a future LLM/Foundry backend.
+- Existing databases need `python scripts\db_init.py` after pulling to apply
+  migrations `003_branding` through `007_document_validation`.
 
 Create candidate body (required: `name`, `mobile` 10 digits, `email`, `client`,
 `hiringType`, `position`; optional: `location`, `clientType`, `joiningDate`,
@@ -91,15 +120,18 @@ function_app.py          Functions entry point (exports `app`)
 host.json                Functions host config
 src/config.py            settings from environment / .env (DB, storage, SMTP, portal URL)
 src/db.py                PostgreSQL connection helper
-src/domain/              pure stdlib: candidates, workflows, welcome email template
+src/domain/              pure stdlib: candidates, profile validation, workflows, welcome email template
 src/adapters/            Postgres candidate + workflow repositories, file storage (local / Azure Blob)
+src/agents/document_validation/  local Foundry-style validation agent (agent.py, tools.py, scoring.py)
 src/services/            mock authentication, SMTP email sender
 src/functions/app.py     HTTP routes
-db/migrations/           001_init.sql (tables, indexes) + 002_workflows.sql (review/approval/settings)
+db/migrations/           001_init.sql, 002_workflows.sql, 003_branding.sql,
+                         004_approval_chain.sql, 005_agent_confidence.sql,
+                         006_approval_matrix_config.sql, 007_document_validation.sql
 db/seed/                 001_seed.sql (clients, config v1, policies, demo candidate + workflow rows)
 scripts/db_init.py       applies migrations + seed (tracks schema_migrations)
 scripts/dev.ps1          starts Azurite + Functions host (uses .venv if present, else PY_PYTHON=3.11)
-tests/                   pytest suite
+tests/                   pytest suite (domain, repos, candidate portal, validation agent, migrations)
 ```
 
 ## Notes
@@ -112,4 +144,4 @@ tests/                   pytest suite
   `python scripts\db_init.py`.
 - Storage switch: `STORAGE=local` writes under `LOCAL_STORE` (default
   `data/store`); `STORAGE=azure` uses `BLOB_CONN` + `BLOB_CONTAINER`.
-- Login is a local/demo mock (any non-empty password). Real Entra ID auth comes later.
+- Login is a local/demo mock (any non-empty password; seeded demo candidate `TS-DEMO2345`). Real Entra ID auth comes later.

@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TechStar Preboarding — Frontend
 
-## Getting Started
+Next.js 16 (App Router, React 19, TypeScript) frontend for the TechStar AI Preboarding platform, containing both:
 
-First, run the development server:
+- **HR/TA portal** — dashboard, candidates pipeline, candidate-first Document Review (with AI Pre-Check confidence badges), 3-level approvals, reports and settings.
+- **Candidate portal** — Candidate ID login, dashboard, profile, document upload, onboarding progress, support and AI Assistant preview.
 
-```bash
+> **Full-stack setup** (Postgres, backend API, Docker services, demo logins, troubleshooting) is documented in the repository root [README](../../README.md). This frontend needs the backend running on `http://localhost:7071`.
+
+## Run locally
+
+Prerequisites: Node.js 20+, npm, and the backend API running (see root README).
+
+```powershell
+cd apps\frontend
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Next.js proxies `/api/*` to the backend: it rewrites requests to `BACKEND_URL` (default `http://localhost:7071`, see `next.config.ts`).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts
 
-## Learn More
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Next.js dev server on port 3000 |
+| `npm run build` | Production build (also runs TypeScript checks) |
+| `npm run start` | Serve the production build |
+| `npm run lint` | ESLint (`eslint app`) |
+| `npx tsc --noEmit` | Type-check only |
 
-To learn more about Next.js, take a look at the following resources:
+## Routes
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Route | Description |
+|---|---|
+| `/` | HR/TA login (demo: any non-empty Employee ID + password) |
+| `/dashboard` | HR/TA workspace (dashboard, candidates, document review, approvals, reports, settings) |
+| `/candidate/login` | Candidate login (demo: Candidate ID `TS-DEMO2345` + any non-empty password) |
+| `/candidate/dashboard` | Candidate dashboard |
+| `/candidate/profile` | Candidate profile form |
+| `/candidate/documents` | Required documents + upload / view |
+| `/candidate/onboarding-progress` | Onboarding journey, documents & approvals snapshot |
+| `/candidate/support` | FAQ, HR contact and AI Assistant card |
+| `/candidate/personal-info`, `/candidate/employment`, `/candidate/education`, `/candidate/address`, `/candidate/pf-uan`, `/candidate/bgv` | Legacy routes → redirect to `/candidate/profile` |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Key files
 
-## Deploy on Vercel
+```text
+app/
+├─ layout.tsx                  Root layout + global CSS (globals.css, hr-ui.css, candidate/candidate-ui.css)
+├─ page.tsx                    HR/TA login page
+├─ dashboard/
+│  ├─ page.tsx                 HR/TA workspace state + tabs
+│  └─ _components/             Sidebar, Topbar, DocumentReview, CandidateDocumentsModal,
+│                              DocumentReviewModal, Approvals, CandidateApprovalsModal, Reports, Settings, etc.
+├─ candidate/
+│  ├─ login/                   Candidate split-screen login
+│  ├─ (portal)/                Shared authenticated shell + dashboard/profile/documents/progress/support pages
+│  └─ _components/             CandidatePortalShell, Sidebar, Topbar, DocumentModal, Chatbot, utils, chat.ts
+├─ hr-ui.css                   Shared HR/TA + candidate shell styling (including AI review styles)
+└─ candidate/candidate-ui.css  Candidate-only `.cp-*` styles
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Notes
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Demo auth:** both logins are local mocks (any non-empty password). Replace with real auth before production.
+- **AI Assistant (candidate portal):** UI preview only — replies use live candidate data but there is no AI backend connected yet.
+- **Document validation agent:** runs in the Python backend; the frontend only displays HR confidence badges/AI Pre-Check details, and candidate views never receive scores.
+- **`AGENTS.md`** in this folder is generated by `next dev` (Next.js agent rules) and is safe to keep committed.
